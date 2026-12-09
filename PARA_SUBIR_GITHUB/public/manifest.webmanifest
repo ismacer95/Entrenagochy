@@ -1,0 +1,26 @@
+{
+  "name": "Entrenagochy — C.F.S. Futur Vilamarxant",
+  "short_name": "Entrenagochy",
+  "description": "Cuida, alimenta y evoluciona a tu equipo de fútbol sala con pizarra táctica y avisos diarios.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#103B5E",
+  "theme_color": "#103B5E",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

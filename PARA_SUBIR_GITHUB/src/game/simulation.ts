@@ -1,0 +1,277 @@
+import {
+  BASE_HUNGER_DRAIN_PER_SEC,
+  getEvolutionStage,
+  getXpForNextLevel,
+} from './constants';
+import {
+  FoodItem,
+  FutsalQuestion,
+  PetState,
+  PrankItem,
+  SimSpeed,
+} from './types';
+
+export interface StepOutcome {
+  pet: PetState;
+  leveledUp: boolean;
+  evolved: boolean;
+  newLevel: number;
+  newStageName: string;
+  newStageTier: number;
+  died: boolean;
+  earnedMoney?: number;
+}
+
+function applyXpAndEvolution(
+  pet: PetState,
+  gainedXp: number,
+  earnedMoney?: number
+): StepOutcome {
+  const prevStage = getEvolutionStage(pet.level);
+  let level = pet.level;
+  let xp = pet.xp + gainedXp;
+  const totalXp = pet.totalXp + gainedXp;
+  let leveledUp = false;
+  let evolutionCount = pet.evolutionCount;
+
+  while (xp >= getXpForNextLevel(level)) {
+    xp -= getXpForNextLevel(level);
+    level += 1;
+    leveledUp = true;
+  }
+
+  const nextStage = getEvolutionStage(level);
+  const evolved = nextStage.tier > prevStage.tier;
+  if (evolved) {
+    evolutionCount += 1;
+  }
+
+  return {
+    pet: {
+      ...pet,
+      level,
+      xp,
+      totalXp,
+      evolutionCount,
+    },
+    leveledUp,
+    evolved,
+    newLevel: level,
+    newStageName: nextStage.name,
+    newStageTier: nextStage.tier,
+    died: false,
+    earnedMoney,
+  };
+}
+
+export function tickPetSimulation(
+  pet: PetState,
+  dtSec: number,
+  speed: SimSpeed
+): StepOutcome {
+  if (pet.hunger <= 0) {
+    const stage = getEvolutionStage(pet.level);
+    return {
+      pet,
+      leveledUp: false,
+      evolved: false,
+      newLevel: pet.level,
+      newStageName: stage.name,
+      newStageTier: stage.tier,
+      died: false,
+    };
+  }
+
+  const scaledDt = dtSec * speed;
+  const stage = getEvolutionStage(pet.level);
+
+  // Higher futsal coaching tiers resist hunger drain slightly better
+  const resilience = Math.max(0.7, 1 - (stage.tier - 1) * 0.035);
+  const baseDrainPerSec = BASE_HUNGER_DRAIN_PER_SEC * resilience;
+  const nextHunger = Math.max(0, pet.hunger - baseDrainPerSec * scaledDt);
+
+  // Coach anger slowly cools down over time so pranks/mistakes stay expressive then recover
+  const nextAnger = Math.max(0, pet.anger - 2.1 * dtSec);
+
+  const isHealthy = nextHunger >= 50 && nextAnger < 30;
+  const careStreakSec = isHealthy ? pet.careStreakSec + dtSec : 0;
+  const bestStreakSec = Math.max(pet.bestStreakSec, careStreakSec);
+  const aliveSec = pet.aliveSec + dtSec;
+
+  // Constant passive evolution XP when well-fed and calm
+  let passiveXpRate = 0;
+  if (nextHunger >= 70 && nextAnger < 30) {
+    passiveXpRate = 2.4;
+  } else if (nextHunger >= 45 && nextAnger < 50) {
+    passiveXpRate = 1.15;
+  }
+
+  const updatedBase: PetState = {
+    ...pet,
+    hunger: nextHunger,
+    anger: nextAnger,
+    careStreakSec,
+    bestStreakSec,
+    aliveSec,
+  };
+
+  if (nextHunger <= 0) {
+    return {
+      pet: updatedBase,
+      leveledUp: false,
+      evolved: false,
+      newLevel: pet.level,
+      newStageName: stage.name,
+      newStageTier: stage.tier,
+      died: true,
+    };
+  }
+
+  if (passiveXpRate > 0) {
+    return applyXpAndEvolution(updatedBase, passiveXpRate * scaledDt);
+  }
+
+  return {
+    pet: updatedBase,
+    leveledUp: false,
+    evolved: false,
+    newLevel: pet.level,
+    newStageName: stage.name,
+    newStageTier: stage.tier,
+    died: false,
+  };
+}
+
+export function applyFeedAction(pet: PetState, food: FoodItem): StepOutcome {
+  if (pet.hunger <= 0) {
+    const stage = getEvolutionStage(pet.level);
+    return {
+      pet,
+      leveledUp: false,
+      evolved: false,
+      newLevel: pet.level,
+      newStageName: stage.name,
+      newStageTier: stage.tier,
+      died: false,
+    };
+  }
+
+  const streakMultiplier = 1 + Math.min(0.25, (pet.careStreakSec / 180) * 0.25);
+  const xpEarned = Math.round(food.xpGain * streakMultiplier);
+  const nextHunger = Math.min(100, pet.hunger + food.hungerGain);
+  // Good food helps calm down an angry futsal coach!
+  const angerDrop = food.id === 'hamburguesa' ? 35 : 22;
+  const nextAnger = Math.max(0, pet.anger - angerDrop);
+
+  const updatedBase: PetState = {
+    ...pet,
+    hunger: nextHunger,
+    anger: nextAnger,
+    mealsFed: pet.mealsFed + 1,
+  };
+
+  return applyXpAndEvolution(updatedBase, xpEarned);
+}
+
+export function applyPetAction(pet: PetState): StepOutcome {
+  if (pet.hunger <= 0) {
+    const stage = getEvolutionStage(pet.level);
+    return {
+      pet,
+      leveledUp: false,
+      evolved: false,
+      newLevel: pet.level,
+      newStageName: stage.name,
+      newStageTier: stage.tier,
+      died: false,
+    };
+  }
+
+  const updatedBase: PetState = {
+    ...pet,
+    anger: Math.max(0, pet.anger - 12),
+    petsGiven: pet.petsGiven + 1,
+  };
+  return applyXpAndEvolution(updatedBase, 6);
+}
+
+export function applyQuizCorrect(
+  pet: PetState,
+  question: FutsalQuestion
+): StepOutcome {
+  const nextStreak = pet.quizStreak + 1;
+  const streakBonus = nextStreak >= 3 ? 3 : 0;
+  const totalReward = question.rewardMoney + streakBonus;
+
+  const updatedBase: PetState = {
+    ...pet,
+    money: pet.money + totalReward,
+    anger: Math.max(0, pet.anger - 24),
+    questionsRight: pet.questionsRight + 1,
+    quizStreak: nextStreak,
+  };
+
+  return applyXpAndEvolution(updatedBase, question.rewardXp, totalReward);
+}
+
+export function applyHeadJuggleReward(
+  pet: PetState,
+  headers: number
+): StepOutcome & { isNewRecord: boolean; xpEarned: number; fatigueCost: number } {
+  const isNewRecord = headers > pet.bestHeaders && headers > 0;
+  // Balanced so money earned roughly offsets the food cost of the energy burned (~0.56 €/1% energía),
+  // making the tactical Quiz necessary to earn real surplus money.
+  const baseMoney = Math.min(10, Math.floor(headers / 2));
+  const recordBonus = isNewRecord && headers >= 3 ? 2 : 0;
+  const totalMoney = Math.min(12, baseMoney + recordBonus);
+  const xpEarned = Math.min(28, headers + (isNewRecord ? 5 : 0));
+
+  // Physical exercise tires Entrenagochy out (drains hunger/energy, never below 4% so it won't insta-kill mid-rally)
+  const rawFatigue = Math.min(22, 4 + Math.round(headers * 0.75));
+  const nextHunger = Math.max(4, pet.hunger - rawFatigue);
+  const actualFatigue = Math.max(0, Math.round(pet.hunger - nextHunger));
+
+  const updatedBase: PetState = {
+    ...pet,
+    hunger: nextHunger,
+    money: pet.money + totalMoney,
+    anger: Math.max(0, pet.anger - Math.min(26, headers * 2)),
+    bestHeaders: Math.max(pet.bestHeaders, headers),
+  };
+
+  const outcome = applyXpAndEvolution(updatedBase, xpEarned, totalMoney);
+  return { ...outcome, isNewRecord, xpEarned, fatigueCost: actualFatigue };
+}
+
+export function applyQuizWrong(pet: PetState): PetState {
+  // Getting a futsal tactical question wrong angers the coach!
+  const nextAnger = Math.min(100, Math.max(38, pet.anger + 36));
+  return {
+    ...pet,
+    anger: nextAnger,
+    questionsWrong: pet.questionsWrong + 1,
+    quizStreak: 0,
+  };
+}
+
+export function applyPrankAction(pet: PetState, prank: PrankItem): PetState {
+  if (pet.hunger <= 0) return pet;
+  const nextAnger = Math.min(100, Math.max(42, pet.anger + prank.angerGain));
+  return {
+    ...pet,
+    anger: nextAnger,
+    pranksPulled: pet.pranksPulled + 1,
+  };
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const m = mins % 60;
+    return `${hrs}h ${m}m`;
+  }
+  return `${mins}m ${rem.toString().padStart(2, '0')}s`;
+}

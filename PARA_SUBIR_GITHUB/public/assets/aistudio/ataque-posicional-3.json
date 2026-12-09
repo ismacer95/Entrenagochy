@@ -1,0 +1,968 @@
+{
+  "version": "1.1",
+  "app": "Pizarra Tactica Futsal",
+  "exportedAt": "2026-12-09T16:02:56.328Z",
+  "metadata": {
+    "name": "Ataque posicional 3",
+    "category": "Ataque posicional",
+    "description": "Movimiento seguro, pautado y optimizado para funcionar en el momento de \"mover\" el balón. Con muchas opciones de finalización.",
+    "aiQuestionPrompt": ""
+  },
+  "courtView": "full",
+  "court": {
+    "view": "full",
+    "label": "Pista completa",
+    "orientation": "horizontal",
+    "dimensionsMeters": {
+      "length": 40,
+      "width": 20
+    },
+    "viewportMeters": {
+      "xMin": -2.2,
+      "xMax": 42.2,
+      "yMin": -1.8,
+      "yMax": 21.8
+    },
+    "visibleCourtPct": {
+      "xStart": -5.5,
+      "xEnd": 105.5,
+      "yStart": -9,
+      "yEnd": 109
+    },
+    "aspectRatio": 1.8814
+  },
+  "teamColors": {
+    "home": "#573E8C",
+    "away": "#BF1523"
+  },
+  "steps": [
+    {
+      "stepNumber": 1,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 24.01,
+          "y": 50,
+          "xm": 8.46,
+          "ym": 10,
+          "courtX": 21.15,
+          "courtY": 50
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 41.6,
+          "y": 10.75,
+          "xm": 16.27,
+          "ym": 0.74,
+          "courtX": 40.67,
+          "courtY": 3.7
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 43.4,
+          "y": 89.25,
+          "xm": 17.07,
+          "ym": 19.26,
+          "courtX": 42.68,
+          "courtY": 96.3
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 73.02,
+          "y": 49.53,
+          "xm": 30.22,
+          "ym": 9.89,
+          "courtX": 75.55,
+          "courtY": 49.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.51,
+          "y": 50,
+          "xm": 38.43,
+          "ym": 10,
+          "courtX": 96.08,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 76.76,
+          "y": 49.7,
+          "xm": 31.88,
+          "ym": 9.93,
+          "courtX": 79.7,
+          "courtY": 49.65
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 51.98,
+          "y": 37.16,
+          "xm": 20.88,
+          "ym": 6.97,
+          "courtX": 52.2,
+          "courtY": 34.85
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 51.15,
+          "y": 76.02,
+          "xm": 20.51,
+          "ym": 16.14,
+          "courtX": 51.28,
+          "courtY": 80.7
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 36.82,
+          "y": 49.24,
+          "xm": 14.15,
+          "ym": 9.82,
+          "courtX": 35.38,
+          "courtY": 49.1
+        }
+      ],
+      "ball": {
+        "x": 25.88,
+        "y": 51.86,
+        "xm": 9.29,
+        "ym": 10.44,
+        "courtX": 23.23,
+        "courtY": 52.2
+      }
+    },
+    {
+      "stepNumber": 2,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 48.91,
+          "y": 50.64,
+          "xm": 19.52,
+          "ym": 10.15,
+          "courtX": 48.8,
+          "courtY": 50.75
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 42.12,
+          "y": 9.46,
+          "xm": 16.5,
+          "ym": 0.43,
+          "courtX": 41.25,
+          "courtY": 2.15
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 60.88,
+          "y": 89.09,
+          "xm": 24.83,
+          "ym": 19.23,
+          "courtX": 62.07,
+          "courtY": 96.15
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 73.02,
+          "y": 49.53,
+          "xm": 30.22,
+          "ym": 9.89,
+          "courtX": 75.55,
+          "courtY": 49.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.51,
+          "y": 50,
+          "xm": 38.43,
+          "ym": 10,
+          "courtX": 96.08,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 76.76,
+          "y": 49.7,
+          "xm": 31.88,
+          "ym": 9.93,
+          "courtX": 79.7,
+          "courtY": 49.65
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 45.5,
+          "y": 22.86,
+          "xm": 18,
+          "ym": 3.59,
+          "courtX": 45,
+          "courtY": 17.95
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 60.53,
+          "y": 76.66,
+          "xm": 24.68,
+          "ym": 16.29,
+          "courtX": 61.7,
+          "courtY": 81.45
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 52.51,
+          "y": 47.31,
+          "xm": 21.11,
+          "ym": 9.37,
+          "courtX": 52.77,
+          "courtY": 46.85
+        }
+      ],
+      "ball": {
+        "x": 41.32,
+        "y": 11.86,
+        "xm": 16.15,
+        "ym": 1,
+        "courtX": 40.37,
+        "courtY": 5
+      }
+    },
+    {
+      "stepNumber": 3,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 42.43,
+          "y": 33.78,
+          "xm": 16.64,
+          "ym": 6.17,
+          "courtX": 41.6,
+          "courtY": 30.85
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 34.44,
+          "y": 40.3,
+          "xm": 13.09,
+          "ym": 7.71,
+          "courtX": 32.73,
+          "courtY": 38.55
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 60.88,
+          "y": 89.09,
+          "xm": 24.83,
+          "ym": 19.23,
+          "courtX": 62.07,
+          "courtY": 96.15
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 73.02,
+          "y": 49.53,
+          "xm": 30.22,
+          "ym": 9.89,
+          "courtX": 75.55,
+          "courtY": 49.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.51,
+          "y": 50,
+          "xm": 38.43,
+          "ym": 10,
+          "courtX": 96.08,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 76.76,
+          "y": 49.7,
+          "xm": 31.88,
+          "ym": 9.93,
+          "courtX": 79.7,
+          "courtY": 49.65
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 43.45,
+          "y": 29.45,
+          "xm": 17.09,
+          "ym": 5.15,
+          "courtX": 42.73,
+          "courtY": 25.75
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 60.53,
+          "y": 76.66,
+          "xm": 24.68,
+          "ym": 16.29,
+          "courtX": 61.7,
+          "courtY": 81.45
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 49.52,
+          "y": 32.69,
+          "xm": 19.79,
+          "ym": 5.91,
+          "courtX": 49.47,
+          "courtY": 29.55
+        }
+      ],
+      "ball": {
+        "x": 33.64,
+        "y": 42.7,
+        "xm": 12.74,
+        "ym": 8.28,
+        "courtX": 31.85,
+        "courtY": 41.4
+      }
+    },
+    {
+      "stepNumber": 4,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.6,
+          "y": 13.7,
+          "xm": 24.71,
+          "ym": 1.43,
+          "courtX": 61.78,
+          "courtY": 7.15
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 45.1,
+          "y": 71.95,
+          "xm": 17.82,
+          "ym": 15.18,
+          "courtX": 44.55,
+          "courtY": 75.9
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 66.51,
+          "y": 88.93,
+          "xm": 27.33,
+          "ym": 19.19,
+          "courtX": 68.32,
+          "courtY": 95.95
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 74.39,
+          "y": 45.67,
+          "xm": 30.83,
+          "ym": 8.98,
+          "courtX": 77.07,
+          "courtY": 44.9
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.51,
+          "y": 50,
+          "xm": 38.43,
+          "ym": 10,
+          "courtX": 96.08,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 77.53,
+          "y": 48.89,
+          "xm": 32.22,
+          "ym": 9.74,
+          "courtX": 80.55,
+          "courtY": 48.7
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 66.9,
+          "y": 16.28,
+          "xm": 27.5,
+          "ym": 2.04,
+          "courtX": 68.75,
+          "courtY": 10.2
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 67.61,
+          "y": 77.14,
+          "xm": 27.82,
+          "ym": 16.41,
+          "courtX": 69.55,
+          "courtY": 82.05
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58.05,
+          "y": 57.43,
+          "xm": 23.57,
+          "ym": 11.75,
+          "courtX": 58.93,
+          "courtY": 58.75
+        }
+      ],
+      "ball": {
+        "x": 65.71,
+        "y": 87.84,
+        "xm": 26.98,
+        "ym": 18.93,
+        "courtX": 67.45,
+        "courtY": 94.65
+      }
+    },
+    {
+      "stepNumber": 5,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.6,
+          "y": 13.7,
+          "xm": 24.71,
+          "ym": 1.43,
+          "courtX": 61.78,
+          "courtY": 7.15
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 45.1,
+          "y": 71.95,
+          "xm": 17.82,
+          "ym": 15.18,
+          "courtX": 44.55,
+          "courtY": 75.9
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 80.24,
+          "y": 83.79,
+          "xm": 33.43,
+          "ym": 17.97,
+          "courtX": 83.58,
+          "courtY": 89.85
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 90.51,
+          "y": 29.61,
+          "xm": 37.99,
+          "ym": 5.19,
+          "courtX": 94.98,
+          "courtY": 25.95
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 89.38,
+          "y": 62.69,
+          "xm": 37.48,
+          "ym": 12.99,
+          "courtX": 93.7,
+          "courtY": 64.95
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 81.45,
+          "y": 46.96,
+          "xm": 33.96,
+          "ym": 9.28,
+          "courtX": 84.9,
+          "courtY": 46.4
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 66.9,
+          "y": 16.28,
+          "xm": 27.5,
+          "ym": 2.04,
+          "courtX": 68.75,
+          "courtY": 10.2
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 75.37,
+          "y": 77.14,
+          "xm": 31.26,
+          "ym": 16.41,
+          "courtX": 78.15,
+          "courtY": 82.05
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58.05,
+          "y": 57.43,
+          "xm": 23.57,
+          "ym": 11.75,
+          "courtX": 58.93,
+          "courtY": 58.75
+        }
+      ],
+      "ball": {
+        "x": 80.81,
+        "y": 81.57,
+        "xm": 33.68,
+        "ym": 17.45,
+        "courtX": 84.2,
+        "courtY": 87.25
+      }
+    },
+    {
+      "stepNumber": 6,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.6,
+          "y": 13.7,
+          "xm": 24.71,
+          "ym": 1.43,
+          "courtX": 61.78,
+          "courtY": 7.15
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 45.1,
+          "y": 71.95,
+          "xm": 17.82,
+          "ym": 15.18,
+          "courtX": 44.55,
+          "courtY": 75.9
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 80.24,
+          "y": 83.79,
+          "xm": 33.43,
+          "ym": 17.97,
+          "courtX": 83.58,
+          "courtY": 89.85
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 90.51,
+          "y": 29.61,
+          "xm": 37.99,
+          "ym": 5.19,
+          "courtX": 94.98,
+          "courtY": 25.95
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 89.38,
+          "y": 62.69,
+          "xm": 37.48,
+          "ym": 12.99,
+          "courtX": 93.7,
+          "courtY": 64.95
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 81.45,
+          "y": 46.96,
+          "xm": 33.96,
+          "ym": 9.28,
+          "courtX": 84.9,
+          "courtY": 46.4
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 66.9,
+          "y": 16.28,
+          "xm": 27.5,
+          "ym": 2.04,
+          "courtX": 68.75,
+          "courtY": 10.2
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 75.37,
+          "y": 77.14,
+          "xm": 31.26,
+          "ym": 16.41,
+          "courtX": 78.15,
+          "courtY": 82.05
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58.05,
+          "y": 57.43,
+          "xm": 23.57,
+          "ym": 11.75,
+          "courtX": 58.93,
+          "courtY": 58.75
+        }
+      ],
+      "ball": {
+        "x": 90.87,
+        "y": 30.97,
+        "xm": 38.15,
+        "ym": 5.51,
+        "courtX": 95.38,
+        "courtY": 27.55
+      }
+    },
+    {
+      "stepNumber": 7,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.6,
+          "y": 13.7,
+          "xm": 24.71,
+          "ym": 1.43,
+          "courtX": 61.78,
+          "courtY": 7.15
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 45.1,
+          "y": 71.95,
+          "xm": 17.82,
+          "ym": 15.18,
+          "courtX": 44.55,
+          "courtY": 75.9
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 80.24,
+          "y": 83.79,
+          "xm": 33.43,
+          "ym": 17.97,
+          "courtX": 83.58,
+          "courtY": 89.85
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 90.51,
+          "y": 29.61,
+          "xm": 37.99,
+          "ym": 5.19,
+          "courtX": 94.98,
+          "courtY": 25.95
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 89.38,
+          "y": 62.69,
+          "xm": 37.48,
+          "ym": 12.99,
+          "courtX": 93.7,
+          "courtY": 64.95
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 81.45,
+          "y": 46.96,
+          "xm": 33.96,
+          "ym": 9.28,
+          "courtX": 84.9,
+          "courtY": 46.4
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 66.9,
+          "y": 16.28,
+          "xm": 27.5,
+          "ym": 2.04,
+          "courtX": 68.75,
+          "courtY": 10.2
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 75.37,
+          "y": 77.14,
+          "xm": 31.26,
+          "ym": 16.41,
+          "courtX": 78.15,
+          "courtY": 82.05
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58.05,
+          "y": 57.43,
+          "xm": 23.57,
+          "ym": 11.75,
+          "courtX": 58.93,
+          "courtY": 58.75
+        }
+      ],
+      "ball": {
+        "x": 96.5,
+        "y": 50.09,
+        "xm": 40.65,
+        "ym": 10.02,
+        "courtX": 101.62,
+        "courtY": 50.1
+      }
+    },
+    {
+      "stepNumber": 8,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.49,
+          "y": 50,
+          "xm": 1.57,
+          "ym": 10,
+          "courtX": 3.93,
+          "courtY": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.6,
+          "y": 13.7,
+          "xm": 24.71,
+          "ym": 1.43,
+          "courtX": 61.78,
+          "courtY": 7.15
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 45.1,
+          "y": 71.95,
+          "xm": 17.82,
+          "ym": 15.18,
+          "courtX": 44.55,
+          "courtY": 75.9
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 80.24,
+          "y": 83.79,
+          "xm": 33.43,
+          "ym": 17.97,
+          "courtX": 83.58,
+          "courtY": 89.85
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 90.51,
+          "y": 29.61,
+          "xm": 37.99,
+          "ym": 5.19,
+          "courtX": 94.98,
+          "courtY": 25.95
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 89.38,
+          "y": 62.69,
+          "xm": 37.48,
+          "ym": 12.99,
+          "courtX": 93.7,
+          "courtY": 64.95
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 81.45,
+          "y": 46.96,
+          "xm": 33.96,
+          "ym": 9.28,
+          "courtX": 84.9,
+          "courtY": 46.4
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 66.9,
+          "y": 16.28,
+          "xm": 27.5,
+          "ym": 2.04,
+          "courtX": 68.75,
+          "courtY": 10.2
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 75.37,
+          "y": 77.14,
+          "xm": 31.26,
+          "ym": 16.41,
+          "courtX": 78.15,
+          "courtY": 82.05
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58.05,
+          "y": 57.43,
+          "xm": 23.57,
+          "ym": 11.75,
+          "courtX": 58.93,
+          "courtY": 58.75
+        }
+      ],
+      "ball": {
+        "x": 96.5,
+        "y": 50.09,
+        "xm": 40.65,
+        "ym": 10.02,
+        "courtX": 101.62,
+        "courtY": 50.1
+      }
+    }
+  ]
+}

@@ -1,0 +1,450 @@
+{
+  "version": "1.0",
+  "app": "Pizarra Tactica Futsal",
+  "exportedAt": "2026-12-07T15:57:20.805Z",
+  "metadata": {
+    "name": "Numero Derecha",
+    "category": "Salida de presión",
+    "description": "",
+    "aiQuestionPrompt": ""
+  },
+  "courtView": "full",
+  "teamColors": {
+    "home": "#573E8C",
+    "away": "#BF1523"
+  },
+  "steps": [
+    {
+      "stepNumber": 1,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 13.32,
+          "y": 72.91
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 33.08,
+          "y": 15.41
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 28.32,
+          "y": 96.35
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 60.75,
+          "y": 54.55
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 65.4,
+          "y": 53.61
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 43.06,
+          "y": 47.21
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 32.56,
+          "y": 80.86
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 27.23,
+          "y": 65.38
+        }
+      ],
+      "ball": {
+        "x": 27.8,
+        "y": 92.05
+      }
+    },
+    {
+      "stepNumber": 2,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 21.75,
+          "y": 91.89
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 22.49,
+          "y": 23.88
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 60.43,
+          "y": 36.59
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58,
+          "y": 77.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 63.06,
+          "y": 66.94
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 34.05,
+          "y": 36.7
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 51.83,
+          "y": 54.35
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 26.65,
+          "y": 81.07
+        }
+      ],
+      "ball": {
+        "x": 26.63,
+        "y": 92.68
+      }
+    },
+    {
+      "stepNumber": 3,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 68.3,
+          "y": 88.28
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 20.82,
+          "y": 44.74
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 60.43,
+          "y": 36.59
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58,
+          "y": 77.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.47,
+          "y": 69.92
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 32.47,
+          "y": 42.35
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 51.83,
+          "y": 54.35
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 50.84,
+          "y": 84.68
+        }
+      ],
+      "ball": {
+        "x": 56.66,
+        "y": 79.03
+      }
+    },
+    {
+      "stepNumber": 4,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 72.55,
+          "y": 86.4
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 20.82,
+          "y": 44.74
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 76.86,
+          "y": 38.47
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58,
+          "y": 77.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.47,
+          "y": 69.92
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 32.47,
+          "y": 42.35
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 68.51,
+          "y": 41.64
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 50.84,
+          "y": 84.68
+        }
+      ],
+      "ball": {
+        "x": 74.09,
+        "y": 83.58
+      }
+    },
+    {
+      "stepNumber": 5,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 72.55,
+          "y": 86.4
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 20.82,
+          "y": 44.74
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 82.78,
+          "y": 37.84
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58,
+          "y": 77.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.47,
+          "y": 69.92
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 32.47,
+          "y": 42.35
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 72.1,
+          "y": 40.86
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 68.53,
+          "y": 80.44
+        }
+      ],
+      "ball": {
+        "x": 85.1,
+        "y": 41.07
+      }
+    },
+    {
+      "stepNumber": 6,
+      "note": "",
+      "home": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 8.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 72.55,
+          "y": 86.4
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 20.82,
+          "y": 44.74
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 82.78,
+          "y": 37.84
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 58,
+          "y": 77.45
+        }
+      ],
+      "away": [
+        {
+          "number": 1,
+          "role": "GK",
+          "x": 91.5,
+          "y": 50
+        },
+        {
+          "number": 2,
+          "role": "FP",
+          "x": 60.47,
+          "y": 69.92
+        },
+        {
+          "number": 3,
+          "role": "FP",
+          "x": 32.47,
+          "y": 42.35
+        },
+        {
+          "number": 4,
+          "role": "FP",
+          "x": 72.1,
+          "y": 40.86
+        },
+        {
+          "number": 5,
+          "role": "FP",
+          "x": 68.53,
+          "y": 80.44
+        }
+      ],
+      "ball": {
+        "x": 85.1,
+        "y": 41.07
+      }
+    }
+  ]
+}

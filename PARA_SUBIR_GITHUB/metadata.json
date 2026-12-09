@@ -1,0 +1,8 @@
+{
+  "name": "Entrenagochy",
+  "description": "Cuida, alimenta y evoluciona constantemente a Entrenagochy, tu mascota virtual de entrenamiento con alertas de hambre en tiempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
