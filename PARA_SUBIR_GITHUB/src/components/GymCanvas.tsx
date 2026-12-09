@@ -2307,7 +2307,11 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
           );
         } else if (hunger > 0 && (hunger < 45 || anger >= 35)) {
           const pulseOn = Math.floor(sim.time * 0.5) % 2 === 0;
-          const phrases = MOOD_META[mood].phrases;
+          const moodEntry = MOOD_META[mood];
+          const phrases =
+            hunger >= 45 && moodEntry.angerPhrases
+              ? moodEntry.angerPhrases
+              : moodEntry.phrases;
           const idx = Math.floor(sim.time / 6) % phrases.length;
           if (hunger < 25 || anger >= 65 || pulseOn) {
             drawSpeechBubble(

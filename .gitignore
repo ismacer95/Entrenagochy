@@ -1,0 +1,18 @@
+# Ignorar carpetas/archivos de trabajo locales; en GitHub solo se sube PARA_SUBIR_GITHUB (coincide con Base directory en Netlify)
+entrenagochy/
+Grabador jugadas/
+JUGADAS/
+Personajes/
+/netlify.toml
+/PREGUNTAS_EQUIPO.md
+/PREGUNTAS_GENERICAS.md
+
+**/node_modules/
+**/dist/
+**/build/
+**/coverage/
+**/.netlify/
+.DS_Store
+*.log
+**/.env*
+!**/.env.example

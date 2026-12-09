@@ -552,6 +552,7 @@ export const MOOD_META: Record<
     color: string;
     bgTint: string;
     phrases: string[];
+    angerPhrases?: string[];
   }
 > = {
   contento: {
@@ -589,6 +590,12 @@ export const MOOD_META: Record<
       '¡Con el estómago vacío no dirijo!',
       '¡Haz preguntas tácticas y tráeme comida!',
     ],
+    angerPhrases: [
+      'OSTIA! OTRA VEZ DE CHARRETA!?',
+      'Me voy a quedar calvo! Aún más, digo!',
+      '¡Menos cachondeo y más intensidad en el 40×20!',
+      '¡Concéntrate en la pizarra de una vez!',
+    ],
   },
   muy_enfadado: {
     label: 'Muy enfadado',
@@ -601,6 +608,13 @@ export const MOOD_META: Record<
       '¡¡DAME DE COMER YA!!',
       '¡¡A CORRER VUELTAS A LA PISTA!!',
       '¡¡ME ESTÁIS SACANDO DE QUICIO!!',
+    ],
+    angerPhrases: [
+      'OSTIA! OTRA VEZ DE CHARRETA!?',
+      'Me voy a quedar calvo! Aún más, digo!',
+      '¡¡A CORRER VUELTAS A LA PISTA!!',
+      '¡¡ME ESTÁIS SACANDO DE QUICIO!!',
+      '¡COMO SIGAS ASÍ, FÍSICO SIN BALÓN TODO EL ENTRENE!',
     ],
   },
   muerto: {
