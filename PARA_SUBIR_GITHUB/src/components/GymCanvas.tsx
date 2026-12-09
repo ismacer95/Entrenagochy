@@ -737,12 +737,12 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       if (command.sublabel) {
         sim.labels.push({
           x,
-          y: y - 102,
-          vy: -52,
+          y: y + 86,
+          vy: 14,
           text: command.sublabel,
           color: '#15803D',
           life: 0,
-          maxLife: 1.6,
+          maxLife: 1.8,
         });
       }
     } else if (command.type === 'QUIZ_WRONG') {
@@ -2000,12 +2000,12 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
               if (pr.sublabel) {
                 sim.labels.push({
                   x: targetX,
-                  y: targetY - 102,
-                  vy: -48,
+                  y: targetY + 118,
+                  vy: 10,
                   text: pr.sublabel,
                   color: '#DC2626',
                   life: 0,
-                  maxLife: 1.65,
+                  maxLife: 2.2,
                 });
               }
             }
@@ -2320,18 +2320,43 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
         }
       }
 
-      // Floating feedback numbers
+      // Floating feedback numbers (wraps long texts cleanly into up to 2 lines)
+      const labelFontSize = canvas.clientWidth < 520 ? 12.5 : 15;
+      const maxLabelWidth = Math.min(250, Math.max(170, canvas.clientWidth - 130));
       for (const l of sim.labels) {
         const alpha = 1 - l.life / l.maxLife;
         ctx.save();
         ctx.globalAlpha = Math.max(0, alpha);
-        ctx.font = '700 15px "JetBrains Mono", monospace';
+        ctx.font = `700 ${labelFontSize}px "JetBrains Mono", monospace`;
         ctx.textAlign = 'center';
         ctx.lineWidth = 4;
         ctx.strokeStyle = '#FFFDF9';
-        ctx.strokeText(l.text, l.x, l.y);
         ctx.fillStyle = l.color;
-        ctx.fillText(l.text, l.x, l.y);
+
+        const words = l.text.split(' ');
+        const lines: string[] = [];
+        let currentLine = '';
+        for (const word of words) {
+          const candidate = currentLine ? `${currentLine} ${word}` : word;
+          if (currentLine && ctx.measureText(candidate).width > maxLabelWidth) {
+            lines.push(currentLine);
+            currentLine = word;
+          } else {
+            currentLine = candidate;
+          }
+        }
+        if (currentLine) lines.push(currentLine);
+        const visibleLines = lines.slice(0, 2);
+        const lineHeight = labelFontSize + 4;
+        const clampedX = Math.max(
+          16 + maxLabelWidth * 0.5,
+          Math.min(canvas.clientWidth - 16 - maxLabelWidth * 0.5, l.x)
+        );
+        visibleLines.forEach((line, idx) => {
+          const ly = l.y + idx * lineHeight;
+          ctx.strokeText(line, clampedX, ly, canvas.clientWidth - 28);
+          ctx.fillText(line, clampedX, ly, canvas.clientWidth - 28);
+        });
         ctx.restore();
       }
 
