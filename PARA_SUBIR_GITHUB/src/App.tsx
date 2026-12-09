@@ -965,7 +965,7 @@ export default function App() {
 
       {/* Active Playing HUD */}
       {phase !== 'TITLE_MENU' && (
-        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:p-4">
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(3.75rem,calc(env(safe-area-inset-bottom)+3.25rem))] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:px-4 sm:pt-4 sm:pb-14">
           {/* Top Perimeter Bar — Strictly single row on mobile vertical screens */}
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-nowrap items-center justify-between gap-1 sm:items-start sm:gap-2.5">
@@ -1121,7 +1121,7 @@ export default function App() {
                   </button>
                   <div
                     role="tooltip"
-                    className="pointer-events-none absolute top-full right-0 z-30 mt-1.5 w-52 rounded-xl border border-[#1F242D]/20 bg-[#1F242D] px-3 py-2 text-[11px] font-medium leading-snug text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+                    className="pointer-events-none absolute top-full right-0 z-30 mt-1.5 hidden w-52 rounded-xl border border-[#1F242D]/20 bg-[#1F242D] px-3 py-2 text-[11px] font-medium leading-snug text-white opacity-0 shadow-lg transition-opacity duration-150 sm:block sm:group-hover:opacity-100"
                   >
                     Hacer putadas al Entrenagochy ahora para no hacérselas en el entrenamiento
                   </div>
