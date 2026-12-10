@@ -1,7 +1,10 @@
 import {
+  BASE_FUN_DRAIN_PER_SEC,
   BASE_HUNGER_DRAIN_PER_SEC,
+  getEnergyDrainMultiplierFromFun,
   getEvolutionStage,
   getXpForNextLevel,
+  MIN_FUN_THRESHOLD,
 } from './constants';
 import {
   FoodItem,
@@ -85,30 +88,36 @@ export function tickPetSimulation(
   const scaledDt = dtSec * speed;
   const stage = getEvolutionStage(pet.level);
 
-  // Higher futsal coaching tiers resist hunger drain slightly better
+  // Higher futsal coaching tiers resist hunger drain slightly better;
+  // low fun causes energy to decay significantly faster.
   const resilience = Math.max(0.7, 1 - (stage.tier - 1) * 0.035);
-  const baseDrainPerSec = BASE_HUNGER_DRAIN_PER_SEC * resilience;
+  const nextFun = Math.max(0, pet.fun - BASE_FUN_DRAIN_PER_SEC * scaledDt);
+  const funDrainMultiplier = getEnergyDrainMultiplierFromFun(nextFun);
+  const baseDrainPerSec =
+    BASE_HUNGER_DRAIN_PER_SEC * resilience * funDrainMultiplier;
   const nextHunger = Math.max(0, pet.hunger - baseDrainPerSec * scaledDt);
 
   // Coach anger slowly cools down over time so pranks/mistakes stay expressive then recover
   const nextAnger = Math.max(0, pet.anger - 2.1 * dtSec);
 
-  const isHealthy = nextHunger >= 50 && nextAnger < 30;
+  const isHealthy =
+    nextHunger >= 50 && nextFun >= MIN_FUN_THRESHOLD && nextAnger < 30;
   const careStreakSec = isHealthy ? pet.careStreakSec + dtSec : 0;
   const bestStreakSec = Math.max(pet.bestStreakSec, careStreakSec);
   const aliveSec = pet.aliveSec + dtSec;
 
-  // Constant passive evolution XP when well-fed and calm
+  // Constant passive evolution XP when energized, entertained and calm
   let passiveXpRate = 0;
-  if (nextHunger >= 70 && nextAnger < 30) {
+  if (nextHunger >= 70 && nextFun >= MIN_FUN_THRESHOLD && nextAnger < 30) {
     passiveXpRate = 2.4;
   } else if (nextHunger >= 45 && nextAnger < 50) {
-    passiveXpRate = 1.15;
+    passiveXpRate = nextFun >= MIN_FUN_THRESHOLD ? 1.15 : 0.6;
   }
 
   const updatedBase: PetState = {
     ...pet,
     hunger: nextHunger,
+    fun: nextFun,
     anger: nextAnger,
     careStreakSec,
     bestStreakSec,
@@ -206,12 +215,38 @@ export function applyQuizCorrect(
   const updatedBase: PetState = {
     ...pet,
     money: pet.money + totalReward,
+    fun: Math.min(100, pet.fun + 4),
     anger: Math.max(0, pet.anger - 24),
     questionsRight: pet.questionsRight + 1,
     quizStreak: nextStreak,
   };
 
   return applyXpAndEvolution(updatedBase, question.rewardXp, totalReward);
+}
+
+export function applyPlayCompletedReward(
+  pet: PetState,
+  opts: { stepsCount: number; hadMistakes: boolean }
+): StepOutcome & { funGain: number; xpEarned: number } {
+  const baseFunGain = opts.hadMistakes
+    ? 28
+    : Math.min(40, 32 + Math.floor(opts.stepsCount / 2));
+  const nextFun = Math.min(100, pet.fun + baseFunGain);
+  const funGain = Math.max(0, Math.round(nextFun - pet.fun));
+  const bonusMoney = opts.hadMistakes ? 4 : 6;
+  const xpEarned = 16 + (opts.hadMistakes ? 0 : 6);
+  const nextAnger = Math.max(0, pet.anger - (opts.hadMistakes ? 14 : 22));
+
+  const updatedBase: PetState = {
+    ...pet,
+    fun: nextFun,
+    money: pet.money + bonusMoney,
+    anger: nextAnger,
+    playsCompleted: pet.playsCompleted + 1,
+  };
+
+  const outcome = applyXpAndEvolution(updatedBase, xpEarned, bonusMoney);
+  return { ...outcome, funGain, xpEarned };
 }
 
 export function applyHeadJuggleReward(
@@ -231,9 +266,12 @@ export function applyHeadJuggleReward(
   const nextHunger = Math.max(4, pet.hunger - rawFatigue);
   const actualFatigue = Math.max(0, Math.round(pet.hunger - nextHunger));
 
+  const funGain = headers > 0 ? Math.min(10, Math.max(2, Math.floor(headers / 2))) : 0;
+
   const updatedBase: PetState = {
     ...pet,
     hunger: nextHunger,
+    fun: Math.min(100, pet.fun + funGain),
     money: pet.money + totalMoney,
     anger: Math.max(0, pet.anger - Math.min(26, headers * 2)),
     bestHeaders: Math.max(pet.bestHeaders, headers),

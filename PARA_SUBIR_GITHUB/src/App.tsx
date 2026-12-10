@@ -6,10 +6,12 @@ import {
   Gamepad2,
   Menu,
   ShoppingBag,
+  Smile,
   Sparkles,
   Trophy,
   Utensils,
   X,
+  Zap,
 } from 'lucide-react';
 import { AlertsPanel } from './components/AlertsPanel';
 import { EvolutionModal } from './components/EvolutionModal';
@@ -19,6 +21,10 @@ import { GameOverModal } from './components/GameOverModal';
 import { GymCanvas } from './components/GymCanvas';
 import { MvpModal } from './components/MvpModal';
 import { PauseModal } from './components/PauseModal';
+import {
+  PlayBuilderModal,
+  PlayCompletionSummary,
+} from './components/PlayBuilderModal';
 import { ShopModal } from './components/ShopModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { UserIdentityModal } from './components/UserIdentityModal';
@@ -26,10 +32,12 @@ import { soundEngine } from './game/audio';
 import {
   FOOD_CATALOG,
   getCharacterById,
+  getEnergyDrainMultiplierFromFun,
   getEvolutionStage,
   getMoodFromState,
   getXpForNextLevel,
   INITIAL_PET_STATE,
+  MIN_FUN_THRESHOLD,
   MOOD_META,
 } from './game/constants';
 import { COACH_PRANKS } from './game/futsalQuestions';
@@ -65,6 +73,7 @@ import {
 import {
   applyFeedAction,
   applyHeadJuggleReward,
+  applyPlayCompletedReward,
   applyPrankAction,
   applyQuizCorrect,
   applyQuizWrong,
@@ -89,7 +98,14 @@ import {
   SpriteSet,
 } from './game/types';
 
-type ActiveModal = 'none' | 'evolution' | 'quiz' | 'alerts' | 'shop' | 'mvp';
+type ActiveModal =
+  | 'none'
+  | 'evolution'
+  | 'quiz'
+  | 'play'
+  | 'alerts'
+  | 'shop'
+  | 'mvp';
 
 export default function App() {
   const initialSave = useMemo(() => loadSavedGame(), []);
@@ -104,7 +120,8 @@ export default function App() {
         (initialSave.pet.aliveSec > 2 ||
           initialSave.pet.mealsFed > 0 ||
           initialSave.pet.questionsRight > 0 ||
-          initialSave.pet.bestHeaders > 0)
+          initialSave.pet.bestHeaders > 0 ||
+          initialSave.pet.playsCompleted > 0)
     )
   );
   const [sprites, setSprites] = useState<SpriteSet | null>(null);
@@ -179,6 +196,7 @@ export default function App() {
     warned45: pet.hunger < 45,
     warned25: pet.hunger < 25,
     warned10: pet.hunger < 10,
+    warnedFun35: pet.fun < MIN_FUN_THRESHOLD,
     lastCriticalReminderAt: 0,
   });
 
@@ -312,11 +330,12 @@ export default function App() {
     [issueCommand, pushAlert]
   );
 
-  // Core simulation tick (4x/sec while PLAYING; paused inside Quiz, Shop and MVP modals)
+  // Core simulation tick (4x/sec while PLAYING; paused inside Quiz, Play, Shop and MVP modals)
   useEffect(() => {
     if (
       phase !== 'PLAYING' ||
       activeModal === 'quiz' ||
+      activeModal === 'play' ||
       activeModal === 'shop' ||
       activeModal === 'mvp'
     ) {
@@ -342,11 +361,13 @@ export default function App() {
       setPet(outcome.pet);
 
       const nextHunger = outcome.pet.hunger;
+      const nextFun = outcome.pet.fun;
       const flags = alertFlagsRef.current;
 
       if (nextHunger >= 49) flags.warned45 = false;
       if (nextHunger >= 29) flags.warned25 = false;
       if (nextHunger >= 14) flags.warned10 = false;
+      if (nextFun >= MIN_FUN_THRESHOLD + 5) flags.warnedFun35 = false;
 
       if (outcome.died) {
         soundEngine.playGameOver();
@@ -354,11 +375,21 @@ export default function App() {
         setActiveModal('none');
         pushAlert(
           'El míster se quedó sin energía',
-          'El hambre llegó al 0%. Puedes revivirlo cuando quieras.',
+          'La energía llegó al 0%. Puedes revivirlo cuando quieras.',
           'critical',
           { sendBrowser: true, playSound: false }
         );
         return;
+      }
+
+      if (nextFun < MIN_FUN_THRESHOLD && !flags.warnedFun35) {
+        flags.warnedFun35 = true;
+        pushAlert(
+          '¡Entrenagochy necesita diversión!',
+          'Su diversión bajó del mínimo (35%) y ahora la energía cae más rápido. ¡Pulsa Jugar!',
+          'warning',
+          { sendBrowser: false, playSound: true, urgentSound: false }
+        );
       }
 
       if (nextHunger < 10 && !flags.warned10) {
@@ -368,11 +399,11 @@ export default function App() {
         flags.lastCriticalReminderAt = now;
         issueCommand({
           type: 'HUNGER_PING',
-          label: '¡¡ME MUERO DE HAMBRE!!',
+          label: '¡¡ME QUEDO SIN ENERGÍA!!',
         });
         pushAlert(
-          '¡Último aviso de hambre!',
-          'Entrenagochy bajó del 10% de saciedad. ¡Compra comida ya!',
+          '¡Último aviso de energía!',
+          'Entrenagochy bajó del 10% de energía. ¡Compra comida ya!',
           'critical',
           { sendBrowser: true, playSound: true, urgentSound: true }
         );
@@ -382,11 +413,11 @@ export default function App() {
         flags.lastCriticalReminderAt = now;
         issueCommand({
           type: 'HUNGER_PING',
-          label: '¡¡DAME DE COMER YA!!',
+          label: '¡¡NECESITO ENERGÍA YA!!',
         });
         pushAlert(
-          '¡El míster está muy enfadado por hambre!',
-          'Su saciedad bajó del 25%. Necesita comida urgente.',
+          '¡Energía muy baja!',
+          'Su energía bajó del 25%. Necesita comida urgente.',
           'critical',
           { sendBrowser: true, playSound: true, urgentSound: true }
         );
@@ -394,11 +425,11 @@ export default function App() {
         flags.warned45 = true;
         issueCommand({
           type: 'HUNGER_PING',
-          label: '¡Oye, que tengo hambre!',
+          label: '¡Oye, me falta energía!',
         });
         pushAlert(
-          'Entrenagochy tiene hambre',
-          'Bajó del 45% de saciedad. Dale de comer o juega al Quiz / Toques para ganar €.',
+          'Entrenagochy tiene poca energía',
+          'Bajó del 45% de energía. Dale de comer o juega al Quiz / Toques para ganar €.',
           'warning',
           { sendBrowser: true, playSound: true, urgentSound: false }
         );
@@ -412,8 +443,8 @@ export default function App() {
           label: '¡Sigo esperando comida!',
         });
         pushAlert(
-          'Recordatorio de hambre crítica',
-          `Entrenagochy está al ${Math.ceil(nextHunger)}%. ¡Aliméntalo antes de que llegue a 0%!`,
+          'Recordatorio de energía crítica',
+          `Entrenagochy está al ${Math.ceil(nextHunger)}% de energía. ¡Aliméntalo antes de que llegue a 0%!`,
           'critical',
           { sendBrowser: true, playSound: true, urgentSound: true }
         );
@@ -474,6 +505,7 @@ export default function App() {
     pet.mealsFed,
     pet.questionsRight,
     pet.bestHeaders,
+    pet.playsCompleted,
     pet.pranksPulled,
     pet.ownedItems.length,
     pet.equippedCharacter,
@@ -481,6 +513,7 @@ export default function App() {
     pet.equippedFace,
     pet.equippedBall,
     Math.floor(pet.hunger / 5),
+    Math.floor(pet.fun / 5),
     alerts.length,
     browserNotifsEnabled,
     soundAlertsEnabled,
@@ -722,6 +755,47 @@ export default function App() {
     [issueCommand, handleGrowthEvents]
   );
 
+  // Tactical Play Builder ("Jugar") completion reward
+  const handlePlayCompleted = useCallback(
+    (summary: PlayCompletionSummary) => {
+      const outcome = applyPlayCompletedReward(petRef.current, {
+        stepsCount: summary.stepsCount,
+        hadMistakes: summary.hadMistakes,
+      });
+      petRef.current = outcome.pet;
+      setPet(outcome.pet);
+
+      if (outcome.pet.fun >= MIN_FUN_THRESHOLD) {
+        alertFlagsRef.current.warnedFun35 = false;
+        setActiveToast((curr) =>
+          curr && curr.title.includes('diversión') ? null : curr
+        );
+      }
+
+      const earnedMoney = outcome.earnedMoney ?? 0;
+      issueCommand({
+        type: 'PLAY_REWARD',
+        label: `¡Jugada ${summary.playName} clavada!`,
+        sublabel:
+          outcome.funGain > 0
+            ? `+${outcome.funGain}% Diversión · +${earnedMoney} €`
+            : `Diversión 100% · +${earnedMoney} €`,
+      });
+
+      if (outcome.leveledUp || outcome.evolved) {
+        handleGrowthEvents(outcome);
+      }
+
+      return {
+        funGain: outcome.funGain,
+        xpEarned: outcome.xpEarned,
+        earnedMoney,
+        newFun: outcome.pet.fun,
+      };
+    },
+    [issueCommand, handleGrowthEvents]
+  );
+
   // Compact always-visible prank button handler
   const handlePullPrank = useCallback(() => {
     if (phase !== 'PLAYING' || petRef.current.hunger <= 0) return;
@@ -832,6 +906,7 @@ export default function App() {
         warned45: false,
         warned25: false,
         warned10: false,
+        warnedFun35: false,
         lastCriticalReminderAt: 0,
       };
     }
@@ -852,6 +927,7 @@ export default function App() {
       warned45: false,
       warned25: false,
       warned10: false,
+      warnedFun35: false,
       lastCriticalReminderAt: 0,
     };
     setPhase('PLAYING');
@@ -949,6 +1025,11 @@ export default function App() {
   }, []);
 
   const handleToastQuickAction = useCallback(() => {
+    if (activeToast?.title.includes('diversión')) {
+      setActiveToast(null);
+      openModal('play');
+      return;
+    }
     const affordable = [...FOOD_CATALOG]
       .reverse()
       .find((f) => f.price <= petRef.current.money && foodCooldowns[f.id] <= 0);
@@ -958,7 +1039,7 @@ export default function App() {
       setActiveToast(null);
       openModal('quiz');
     }
-  }, [foodCooldowns, triggerFeed, openModal]);
+  }, [activeToast, foodCooldowns, triggerFeed, openModal]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1027,12 +1108,15 @@ export default function App() {
   ]);
 
   // Derived view values
-  const mood = getMoodFromState(pet.hunger, pet.anger);
+  const mood = getMoodFromState(pet.hunger, pet.anger, pet.fun);
   const moodMeta = MOOD_META[mood];
   const stage = getEvolutionStage(pet.level);
   const xpNeeded = getXpForNextLevel(pet.level);
   const xpPct = Math.min(100, Math.round((pet.xp / xpNeeded) * 100));
   const hungerInt = Math.ceil(pet.hunger);
+  const funInt = Math.ceil(pet.fun);
+  const energyDrainMultiplier = getEnergyDrainMultiplierFromFun(pet.fun);
+  const isLowFun = pet.hunger > 0 && pet.fun < MIN_FUN_THRESHOLD;
   const unreadCount = alerts.filter((a) => !a.read).length;
   const isHungry = pet.hunger > 0 && pet.hunger < 45;
   const isCritical = pet.hunger > 0 && pet.hunger < 25;
@@ -1046,6 +1130,15 @@ export default function App() {
         : pet.hunger < 70
           ? '#2B6CB0'
           : '#1E9E63';
+
+  const funBarColor =
+    pet.fun < 15
+      ? '#DC2626'
+      : pet.fun < MIN_FUN_THRESHOLD
+        ? '#D97706'
+        : pet.fun < 70
+          ? '#7C54BA'
+          : '#EC4899';
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-[#103B5E] select-none">
@@ -1064,6 +1157,7 @@ export default function App() {
         command={command}
         suspended={
           activeModal === 'quiz' ||
+          activeModal === 'play' ||
           activeModal === 'shop' ||
           activeModal === 'mvp' ||
           identityModalOpen
@@ -1118,11 +1212,15 @@ export default function App() {
                       {Math.floor(pet.xp)}/{xpNeeded} XP
                     </span>
                     <span className="truncate font-medium text-[#1E9E63]">
-                      {pet.hunger >= 45 && pet.anger < 50
+                      {pet.hunger >= 45 &&
+                      pet.fun >= MIN_FUN_THRESHOLD &&
+                      pet.anger < 50
                         ? 'Evolucionando'
                         : isAngryFromMistakeOrPrank
                           ? 'Enfadado'
-                          : 'Con hambre'}
+                          : isLowFun
+                            ? 'Aburrido'
+                            : 'Sin energía'}
                     </span>
                   </div>
                 </button>
@@ -1147,41 +1245,96 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Top-Right: Hunger & Mood Gauge + Utility Buttons */}
+              {/* Top-Right: Energy & Fun Dual Gauges + Utility Menu */}
               <div className="pointer-events-auto flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-none sm:items-start sm:gap-2">
                 <div
-                  className={`tactile-panel flex min-w-0 flex-1 flex-col gap-1 rounded-xl px-2 py-1.5 sm:min-w-[196px] sm:flex-none sm:gap-1.5 sm:rounded-2xl sm:px-3.5 sm:py-2.5 ${
-                    isCritical || pet.anger >= 65 ? 'border-[#DC2626]' : ''
+                  className={`tactile-panel flex min-w-0 flex-1 flex-col gap-1 rounded-xl px-2 py-1.5 sm:min-w-[214px] sm:flex-none sm:gap-1.5 sm:rounded-2xl sm:px-3.5 sm:py-2 ${
+                    isCritical || pet.anger >= 65
+                      ? 'border-[#DC2626]'
+                      : isLowFun
+                        ? 'border-[#D97706]'
+                        : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="flex items-center gap-1 truncate text-[11px] font-semibold text-[#1F242D] sm:gap-1.5 sm:text-xs">
-                      {isHungry && (
-                        <AlertTriangle
-                          className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5"
-                          style={{ color: hungerBarColor }}
+                  {/* Barra 1: Energía */}
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="flex items-center gap-1 truncate text-[10px] font-bold text-[#1F242D] sm:text-xs">
+                        {isHungry ? (
+                          <AlertTriangle
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: hungerBarColor }}
+                          />
+                        ) : (
+                          <Zap
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: hungerBarColor }}
+                          />
+                        )}
+                        <span className="hidden sm:inline">Energía</span>
+                        <span className="sm:hidden">Energ.</span>
+                        {energyDrainMultiplier > 1 && (
+                          <span
+                            className="font-mono-num rounded bg-[#FEE2E2] px-1 text-[9px] font-extrabold text-[#DC2626]"
+                            title="Por falta de diversión, la energía decae más rápido"
+                          >
+                            ×{energyDrainMultiplier}
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className="font-mono-num shrink-0 text-[10px] font-bold sm:text-xs"
+                        style={{ color: hungerBarColor }}
+                      >
+                        {hungerInt}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1F242D]/10">
+                      <div
+                        className="h-full rounded-full transition-[width] duration-200"
+                        style={{
+                          width: `${hungerInt}%`,
+                          backgroundColor: hungerBarColor,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Barra 2: Diversión (tocar para ir a Jugar) */}
+                  <button
+                    type="button"
+                    onClick={() => openModal('play')}
+                    className="flex w-full flex-col gap-0.5 text-left transition-opacity hover:opacity-85"
+                    title="Pulsa para abrir Jugar y subir la diversión"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="flex items-center gap-1 truncate text-[10px] font-bold text-[#1F242D] sm:text-xs">
+                        <Smile
+                          className="h-3 w-3 shrink-0"
+                          style={{ color: funBarColor }}
                         />
-                      )}
-                      <span className="hidden sm:inline">Hambre</span>
-                      <span className="sm:hidden">Energ.</span>
-                    </span>
-                    <span
-                      className="font-mono-num shrink-0 text-[11px] font-bold sm:text-xs"
-                      style={{ color: hungerBarColor }}
-                    >
-                      {hungerInt}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1F242D]/10 sm:h-2">
-                    <div
-                      className="h-full rounded-full transition-[width] duration-200"
-                      style={{
-                        width: `${hungerInt}%`,
-                        backgroundColor: hungerBarColor,
-                      }}
-                    />
-                  </div>
-                  <div className="hidden items-center justify-between text-[11px] sm:flex">
+                        <span className="hidden sm:inline">Diversión</span>
+                        <span className="sm:hidden">Diver.</span>
+                      </span>
+                      <span
+                        className="font-mono-num shrink-0 text-[10px] font-bold sm:text-xs"
+                        style={{ color: funBarColor }}
+                      >
+                        {funInt}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1F242D]/10">
+                      <div
+                        className="h-full rounded-full transition-[width] duration-200"
+                        style={{
+                          width: `${funInt}%`,
+                          backgroundColor: funBarColor,
+                        }}
+                      />
+                    </div>
+                  </button>
+
+                  <div className="hidden items-center justify-between text-[10px] sm:flex">
                     <span
                       className="font-semibold"
                       style={{ color: moodMeta.color }}
@@ -1189,9 +1342,11 @@ export default function App() {
                       {moodMeta.label}
                     </span>
                     <span className="text-[#5B6474]">
-                      {isAngryFromMistakeOrPrank
-                        ? 'Picado'
-                        : moodMeta.hungerStatus}
+                      {isLowFun
+                        ? 'Poca diversión (Energía rápido)'
+                        : isAngryFromMistakeOrPrank
+                          ? 'Picado'
+                          : `${pet.playsCompleted} jugadas`}
                     </span>
                   </div>
                 </div>
@@ -1341,7 +1496,11 @@ export default function App() {
                       onClick={handleToastQuickAction}
                       className="tactile-btn min-h-[36px] shrink-0 whitespace-nowrap rounded-lg border border-[#1F242D] bg-[#E85D3F] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#D94E30]"
                     >
-                      {pet.money >= 8 ? 'Dar comida' : 'Ganar €'}
+                      {activeToast.title.includes('diversión')
+                        ? 'Jugar'
+                        : pet.money >= 8
+                          ? 'Dar comida'
+                          : 'Ganar €'}
                     </button>
                   )}
 
@@ -1394,7 +1553,7 @@ export default function App() {
                             {food.price}€
                           </span>
                           <span className="text-[#64748B]">
-                            +{food.hungerGain}H
+                            +{food.hungerGain}E
                           </span>
                         </div>
                       </div>
@@ -1408,14 +1567,14 @@ export default function App() {
             )}
 
             {/* Primary Action Dock — Compact single row on vertical mobile */}
-            <div className="tactile-panel pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 rounded-xl p-1 sm:gap-1.5 sm:rounded-2xl sm:p-1.5">
+            <div className="tactile-panel pointer-events-auto flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl p-1 sm:gap-1.5 sm:rounded-2xl sm:p-1.5">
               <button
                 type="button"
                 onClick={() => {
                   soundEngine.playUiClick();
                   setFoodTrayOpen((v) => !v);
                 }}
-                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-2 sm:text-sm ${
+                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-2 sm:text-sm ${
                   foodTrayOpen
                     ? 'border-2 border-[#1F242D] bg-[#E85D3F] text-white shadow-[0_2px_0_#1F242D]'
                     : 'text-[#1F242D] hover:bg-[#F5EFE6]'
@@ -1427,21 +1586,36 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => openModal('play')}
+                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm ${
+                  activeModal === 'play'
+                    ? 'border-2 border-[#1F242D] bg-[#1E40AF] text-white'
+                    : 'border-2 border-[#1F242D] bg-[#2B6CB0] text-white shadow-[0_2px_0_#1F242D] hover:bg-[#1E5AA0]'
+                }`}
+                aria-label="Abrir minijuego táctico Jugar para construir jugadas"
+              >
+                <Gamepad2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                Jugar
+              </button>
+
+              <button
+                type="button"
                 onClick={() => openModal('quiz')}
-                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm ${
+                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm ${
                   activeModal === 'quiz'
                     ? 'border-2 border-[#1F242D] bg-[#14532D] text-white'
                     : 'border-2 border-[#1F242D] bg-[#1E9E63] text-white shadow-[0_2px_0_#1F242D] hover:bg-[#178854]'
                 }`}
               >
-                <Gamepad2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                Quiz (+€)
+                <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                <span className="sm:hidden">Quiz</span>
+                <span className="hidden sm:inline">Quiz (+€)</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => openModal('shop')}
-                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-2 sm:text-sm ${
+                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[11px] font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-2 sm:text-sm ${
                   activeModal === 'shop'
                     ? 'border-2 border-[#1F242D] bg-[#3B256B] text-white'
                     : 'border-2 border-[#1F242D] bg-[#573E8C] text-white shadow-[0_2px_0_#1F242D] hover:bg-[#49327A]'
@@ -1457,6 +1631,16 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {activeModal === 'play' && (
+        <PlayBuilderModal
+          fun={pet.fun}
+          mood={mood}
+          sprites={sprites}
+          onPlayCompleted={handlePlayCompleted}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
       {activeModal === 'quiz' && (
         <FutsalQuizModal
           money={pet.money}

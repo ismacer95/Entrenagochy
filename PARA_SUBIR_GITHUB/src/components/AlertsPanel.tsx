@@ -84,7 +84,7 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({
               Sistema de notificaciones
             </h2>
             <p className="text-xs text-[#5B6474]">
-              Avisos automáticos cuando Entrenagochy tiene hambre o evoluciona.
+              Avisos automáticos de energía, diversión y evolución de Entrenagochy.
             </p>
           </div>
           <button
@@ -154,10 +154,10 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({
               <Volume2 className="h-4 w-4 text-[#2B6CB0]" />
               <div className="text-xs">
                 <div className="font-semibold text-[#1F242D]">
-                  Timbre sonoro de hambre
+                  Timbre sonoro de energía
                 </div>
                 <div className="text-[#5B6474]">
-                  Pitido estilo Tamagotchi al bajar del 45% y 25%
+                  Pitido estilo Tamagotchi al bajar la energía (45% / 25%) o la diversión (&lt;35%)
                 </div>
               </div>
             </div>
@@ -180,7 +180,7 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({
               <Gauge className="h-4 w-4 text-[#1E9E63]" />
               <div className="text-xs">
                 <div className="font-semibold text-[#1F242D]">
-                  Ritmo de hambre y evolución
+                  Ritmo de energía, diversión y evolución
                 </div>
                 <div className="text-[#5B6474]">
                   Acelera el tiempo para entrenar y probar alertas más rápido
@@ -300,7 +300,7 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({
               className="tactile-btn inline-flex min-h-[40px] w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-[#1F242D]/20 bg-white px-4 py-2 text-xs font-semibold text-[#1F242D] hover:bg-[#EFE7DA]"
             >
               <BellRing className="h-4 w-4 text-[#E85D3F]" />
-              Probar alerta de hambre ahora
+              Probar alerta de energía ahora
             </button>
           </div>
         </div>

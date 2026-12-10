@@ -710,7 +710,11 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
         shout: command.label || '¡¡A DAR VUELTAS A LA PISTA!!',
         sublabel: command.sublabel,
       });
-    } else if (command.type === 'QUIZ_CORRECT' || command.type === 'HEADER_REWARD') {
+    } else if (
+      command.type === 'QUIZ_CORRECT' ||
+      command.type === 'HEADER_REWARD' ||
+      command.type === 'PLAY_REWARD'
+    ) {
       sim.jumpVy = -350;
       sim.squashX = 0.86;
       sim.squashY = 1.16;
@@ -1937,7 +1941,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
                 x: targetX,
                 y: targetY - 96,
                 vy: -46,
-                text: `+${f.food.hungerGain} Hambre · +${f.food.xpGain} XP`,
+                text: `+${f.food.hungerGain} Energía · +${f.food.xpGain} XP`,
                 color: '#16A34A',
                 life: 0,
                 maxLife: 1.45,

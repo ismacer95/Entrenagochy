@@ -112,7 +112,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-4 gap-3 border-y border-[#1F242D]/10 py-3.5 text-center">
+          <div className="mt-5 grid grid-cols-5 gap-2 border-y border-[#1F242D]/10 py-3.5 text-center">
             <div>
               <div className="font-mono-num text-base font-bold text-[#15803D]">
                 {pet.questionsRight}
@@ -120,10 +120,16 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
               <div className="text-[11px] text-[#5B6474]">Aciertos</div>
             </div>
             <div>
+              <div className="font-mono-num text-base font-bold text-[#EC4899]">
+                {pet.playsCompleted}
+              </div>
+              <div className="text-[11px] text-[#5B6474]">Jugadas</div>
+            </div>
+            <div>
               <div className="font-mono-num text-base font-bold text-[#2B6CB0]">
                 {pet.bestHeaders}
               </div>
-              <div className="text-[11px] text-[#5B6474]">Récord toques</div>
+              <div className="text-[11px] text-[#5B6474]">Toques</div>
             </div>
             <div>
               <div className="font-mono-num text-base font-bold text-[#DC2626]">

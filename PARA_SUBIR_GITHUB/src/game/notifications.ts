@@ -89,9 +89,9 @@ export function syncDocumentTitleAlert(hunger: number, isPlaying: boolean): void
   if (hunger <= 0) {
     document.title = '(Sin energía) Entrenagochy';
   } else if (hunger < 25) {
-    document.title = '¡HAMBRE CRÍTICA! · Entrenagochy';
+    document.title = '¡ENERGÍA CRÍTICA! · Entrenagochy';
   } else if (hunger < 45) {
-    document.title = '¡Tengo hambre! · Entrenagochy';
+    document.title = '¡Baja energía! · Entrenagochy';
   } else {
     document.title = DEFAULT_TITLE;
   }

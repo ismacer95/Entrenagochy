@@ -536,11 +536,15 @@ export function toRoman(num: number): string {
   return res || 'I';
 }
 
-export function getMoodFromState(hunger: number, anger = 0): MoodState {
+export function getMoodFromState(
+  hunger: number,
+  anger = 0,
+  fun = 100
+): MoodState {
   if (hunger <= 0) return 'muerto';
   if (anger >= 65 || hunger < 25) return 'muy_enfadado';
-  if (anger >= 30 || hunger < 45) return 'enfadado';
-  if (anger >= 12 || hunger < 70) return 'neutro';
+  if (anger >= 30 || hunger < 45 || fun < CRITICAL_FUN_THRESHOLD) return 'enfadado';
+  if (anger >= 12 || hunger < 70 || fun < MIN_FUN_THRESHOLD) return 'neutro';
   return 'contento';
 }
 
@@ -902,8 +906,20 @@ export const DEFAULT_OWNED_ITEMS: string[] = [
 export const ENERGY_DURATION_SEC = 24 * 60 * 60;
 export const BASE_HUNGER_DRAIN_PER_SEC = 100 / ENERGY_DURATION_SEC;
 
+export const FUN_DURATION_SEC = 18 * 60 * 60;
+export const BASE_FUN_DRAIN_PER_SEC = 100 / FUN_DURATION_SEC;
+export const MIN_FUN_THRESHOLD = 35;
+export const CRITICAL_FUN_THRESHOLD = 15;
+
+export function getEnergyDrainMultiplierFromFun(fun: number): number {
+  if (fun < CRITICAL_FUN_THRESHOLD) return 2.5;
+  if (fun < MIN_FUN_THRESHOLD) return 1.75;
+  return 1;
+}
+
 export const INITIAL_PET_STATE = (): PetState => ({
   hunger: 82,
+  fun: 82,
   anger: 0,
   money: 15,
   level: 1,
@@ -915,6 +931,7 @@ export const INITIAL_PET_STATE = (): PetState => ({
   questionsWrong: 0,
   quizStreak: 0,
   bestHeaders: 0,
+  playsCompleted: 0,
   pranksPulled: 0,
   careStreakSec: 0,
   bestStreakSec: 0,

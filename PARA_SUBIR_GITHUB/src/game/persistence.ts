@@ -1,8 +1,10 @@
 import {
   BALL_SKINS,
+  BASE_FUN_DRAIN_PER_SEC,
   BASE_HUNGER_DRAIN_PER_SEC,
   CHARACTER_CATALOG,
   DEFAULT_OWNED_ITEMS,
+  getEnergyDrainMultiplierFromFun,
   INITIAL_PET_STATE,
   SHOP_ITEMS,
 } from './constants';
@@ -77,15 +79,23 @@ export function loadSavedGame(): SavedGameBundle | null {
         ? (parsed.pet.equippedBall as BallSkinId)
         : 'ball_classic';
 
+    const rawFun = parsed.pet.fun;
+    const loadedFun =
+      typeof rawFun === 'number' && Number.isFinite(rawFun)
+        ? Math.max(0, Math.min(100, rawFun))
+        : base.fun;
+
     const pet: PetState = {
       ...base,
       ...parsed.pet,
       hunger: Math.max(0, Math.min(100, Number(parsed.pet.hunger) || 0)),
+      fun: loadedFun,
       anger: Math.max(0, Math.min(100, Number(parsed.pet.anger) || 0)),
       money: Math.max(0, Math.floor(Number(parsed.pet.money) || 0)),
       level: Math.max(1, Math.floor(Number(parsed.pet.level) || 1)),
       xp: Math.max(0, Number(parsed.pet.xp) || 0),
       totalXp: Math.max(0, Number(parsed.pet.totalXp) || 0),
+      playsCompleted: Math.max(0, Math.floor(Number(parsed.pet.playsCompleted) || 0)),
       ownedItems,
       equippedCharacter,
       equippedHead,
@@ -96,9 +106,14 @@ export function loadSavedGame(): SavedGameBundle | null {
     if (pet.hunger > 0 && pet.lastSavedAt) {
       const elapsedSec = Math.max(0, (Date.now() - pet.lastSavedAt) / 1000);
       if (elapsedSec > 10) {
+        const prevFun = pet.fun;
+        const offlineFunDrain = Math.min(82, elapsedSec * BASE_FUN_DRAIN_PER_SEC);
+        pet.fun = Math.max(10, pet.fun - offlineFunDrain);
+        const avgFun = (prevFun + pet.fun) / 2;
+        const funMultiplier = getEnergyDrainMultiplierFromFun(avgFun);
         const offlineDrain = Math.min(
           88,
-          elapsedSec * BASE_HUNGER_DRAIN_PER_SEC
+          elapsedSec * BASE_HUNGER_DRAIN_PER_SEC * funMultiplier
         );
         pet.hunger = Math.max(12, pet.hunger - offlineDrain);
         pet.anger = Math.max(0, pet.anger - elapsedSec * 0.5);

@@ -71,7 +71,9 @@ function normalizePlay(id: TeamPlayId, raw: Omit<TeamPlayData, 'id'>): TeamPlayD
 
   // Unify display names for variants saved with numbered filenames
   let normalizedName = raw.metadata.name;
-  if (id === 'play_pos1' || id === 'play_pos2' || id === 'play_pos3') {
+  if (id === 'play_0') {
+    normalizedName = '0';
+  } else if (id === 'play_pos1' || id === 'play_pos2' || id === 'play_pos3') {
     normalizedName = 'Ataque posicional';
   } else if (id === 'play_1v1' || id === 'play_1v2') {
     normalizedName = '1';
@@ -137,6 +139,36 @@ const PLAY_VARIANT_GROUPS: PlayVariantOption[][] = [
 
 export function getPlayVariantFamily(id: TeamPlayId): PlayVariantOption[] {
   return PLAY_VARIANT_GROUPS.find((group) => group.some((v) => v.id === id)) ?? [];
+}
+
+/**
+ * Mirrors a play horizontally across the vertical court axis (y -> 100 - y)
+ * so corner and sideline plays (Limpia, Pepsi, KIWI) can be practiced symmetrically
+ * from both left and right flanks using the exact same play definition.
+ */
+export function mirrorPlayHorizontally(play: TeamPlayData): TeamPlayData {
+  const mirrorY = (y: number) =>
+    Number(Math.max(0, Math.min(100, 100 - y)).toFixed(2));
+  const mirrorPos = (p: PlayPlayerPos): PlayPlayerPos => {
+    if (p.x === 0 && p.y === 0) return { ...p };
+    return {
+      ...p,
+      y: mirrorY(p.y),
+    };
+  };
+
+  return {
+    ...play,
+    steps: play.steps.map((s) => ({
+      ...s,
+      home: s.home.map(mirrorPos),
+      away: s.away.map(mirrorPos),
+      ball: {
+        x: s.ball.x,
+        y: mirrorY(s.ball.y),
+      },
+    })),
+  };
 }
 
 export function loadAllTeamPlays(): Promise<Record<TeamPlayId, TeamPlayData>> {

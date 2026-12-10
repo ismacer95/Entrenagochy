@@ -68,6 +68,8 @@ export interface FutsalQuestion {
   category?:
     | 'Siguiente pase'
     | 'Nombre de la jugada'
+    | 'Colocación inicial'
+    | 'Movimiento sin balón'
     | 'Pierna hábil'
     | 'Saque de portera'
     | 'Táctica'
@@ -223,7 +225,8 @@ export interface BallSkinPalette {
 }
 
 export interface PetState {
-  hunger: number; // 0 to 100 (100 = lleno, 0 = muerto)
+  hunger: number; // 0 to 100 (Energía del personaje: 100 = al máximo, 0 = sin energía)
+  fun: number; // 0 to 100 (Diversión del personaje: por debajo del mínimo acelera la pérdida de energía)
   anger: number; // 0 to 100 (0 = calmado, >=30 enfadado, >=65 muy enfadado)
   money: number; // Euros ganados respondiendo preguntas tácticas de futsal
   level: number; // 1..infinity
@@ -235,6 +238,7 @@ export interface PetState {
   questionsWrong: number;
   quizStreak: number;
   bestHeaders: number;
+  playsCompleted: number;
   pranksPulled: number;
   careStreakSec: number;
   bestStreakSec: number;
@@ -265,7 +269,8 @@ export interface CanvasCommand {
     | 'PRANK'
     | 'QUIZ_CORRECT'
     | 'QUIZ_WRONG'
-    | 'HEADER_REWARD';
+    | 'HEADER_REWARD'
+    | 'PLAY_REWARD';
   food?: FoodItem;
   label?: string;
   sublabel?: string;

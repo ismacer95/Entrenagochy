@@ -1,4 +1,5 @@
 # Ignorar carpetas/archivos de trabajo locales; en GitHub solo se sube PARA_SUBIR_GITHUB (coincide con Base directory en Netlify)
+backups/
 entrenagochy/
 Grabador jugadas/
 JUGADAS/

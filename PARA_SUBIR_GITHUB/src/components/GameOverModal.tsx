@@ -46,7 +46,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           El míster se quedó sin energía
         </h2>
         <p className="mt-1.5 text-sm text-[#5B6474]">
-          El hambre llegó al 0%. Responde preguntas tácticas de futsal para ganar dinero y mantenerlo alimentado en tu siguiente temporada.
+          La energía llegó al 0%. Responde preguntas tácticas para ganar €, dale de comer y construye jugadas en «Jugar» para mantener su diversión alta.
         </p>
 
         <div className="mt-5 grid grid-cols-3 gap-3 border-y border-[#1F242D]/10 py-3.5">
