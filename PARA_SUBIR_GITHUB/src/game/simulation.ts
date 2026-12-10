@@ -295,8 +295,11 @@ export function applyQuizWrong(pet: PetState): PetState {
 export function applyPrankAction(pet: PetState, prank: PrankItem): PetState {
   if (pet.hunger <= 0) return pet;
   const nextAnger = Math.min(100, Math.max(42, pet.anger + prank.angerGain));
+  const rawFunDrop = Math.max(8, Math.round(prank.angerGain * 0.35));
+  const nextFun = Math.max(0, pet.fun - rawFunDrop);
   return {
     ...pet,
+    fun: nextFun,
     anger: nextAnger,
     pranksPulled: pet.pranksPulled + 1,
   };

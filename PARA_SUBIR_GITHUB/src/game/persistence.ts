@@ -107,8 +107,8 @@ export function loadSavedGame(): SavedGameBundle | null {
       const elapsedSec = Math.max(0, (Date.now() - pet.lastSavedAt) / 1000);
       if (elapsedSec > 10) {
         const prevFun = pet.fun;
-        const offlineFunDrain = Math.min(82, elapsedSec * BASE_FUN_DRAIN_PER_SEC);
-        pet.fun = Math.max(10, pet.fun - offlineFunDrain);
+        const offlineFunDrain = elapsedSec * BASE_FUN_DRAIN_PER_SEC;
+        pet.fun = Math.max(0, pet.fun - offlineFunDrain);
         const avgFun = (prevFun + pet.fun) / 2;
         const funMultiplier = getEnergyDrainMultiplierFromFun(avgFun);
         const offlineDrain = Math.min(

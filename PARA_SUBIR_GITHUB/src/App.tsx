@@ -811,7 +811,9 @@ export default function App() {
     soundEngine.playCoachWhistleAngry();
     setPrankCooldown(1.1);
 
+    const prevFun = petRef.current.fun;
     const updated = applyPrankAction(petRef.current, prank);
+    const funDrop = Math.max(0, Math.round(prevFun - updated.fun));
     petRef.current = updated;
     setPet(updated);
 
@@ -819,7 +821,10 @@ export default function App() {
       type: 'PRANK',
       prankVisual: prank.visual,
       label: prank.coachShout,
-      sublabel: `Putada #${updated.pranksPulled}: ${prank.title}`,
+      sublabel:
+        funDrop > 0
+          ? `-${funDrop}% Diversión · ${prank.title}`
+          : `Putada #${updated.pranksPulled}: ${prank.title}`,
     });
   }, [phase, prankCooldown, issueCommand]);
 

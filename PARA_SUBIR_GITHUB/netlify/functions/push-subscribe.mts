@@ -55,6 +55,7 @@ export default async function handler(req: Request): Promise<Response> {
         ? Math.min(now, body.lastActiveAt)
         : now,
     lastNotifiedAt: existing?.lastNotifiedAt,
+    lastMvpNotifiedWeek: existing?.lastMvpNotifiedWeek,
     userAgent: body.userAgent?.slice(0, 160) ?? existing?.userAgent,
   };
 

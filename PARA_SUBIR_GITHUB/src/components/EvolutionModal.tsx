@@ -84,7 +84,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-[#5B6474]">
-                {currentStage.accessoryDesc} · Pabellón: {currentStage.roomUnlock}
+                {currentStage.subtitle} · Pabellón: {currentStage.roomUnlock}
               </p>
 
               <div className="mt-3">
@@ -186,7 +186,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                           )}
                         </div>
                         <p className="text-xs text-[#5B6474]">
-                          {stage.accessoryDesc} · Desbloquea: {stage.roomUnlock}
+                          {stage.subtitle} · Desbloquea: {stage.roomUnlock}
                         </p>
                       </div>
                     </div>
@@ -207,7 +207,7 @@ export const EvolutionModal: React.FC<EvolutionModalProps> = ({
                       Ascensión 40×20 I, II, III… (Evolución infinita)
                     </div>
                     <p className="text-xs text-[#5B6474]">
-                      A partir del nivel 20, cada 3 niveles añade una nueva estrella de campeón en órbita, cambia el aura y mejora la resistencia al hambre para siempre.
+                      A partir del nivel 20, cada 3 niveles subes un grado en tu carrera de entrenador y mejoras el aura y la resistencia al cansancio.
                     </p>
                   </div>
                 </div>

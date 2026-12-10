@@ -1344,200 +1344,27 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       };
     };
 
-    const drawEvolutionBehind = (
+    const drawDeceasedHalo = (
       x: number,
       y: number,
       size: number,
-      tier: number,
-      time: number,
-      _auraColor: string,
-      mood: MoodState
+      time: number
     ) => {
-      if (mood === 'muerto') return;
-
-      if (tier >= 6) {
-        ctx.save();
-        ctx.translate(x, y + 6);
-        ctx.rotate(Math.sin(time * 1.1) * 0.14);
-        ctx.strokeStyle =
-          tier >= 7 ? 'rgba(234, 88, 12, 0.6)' : 'rgba(250, 204, 21, 0.65)';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, size * 0.72, size * 0.24, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      if (tier >= 5) {
-        const wave = Math.sin(time * 5.2) * 10;
-        ctx.save();
-        ctx.fillStyle = tier >= 7 ? '#B45309' : '#C83E2B';
-        ctx.strokeStyle = '#7A1F17';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(x - size * 0.26, y + size * 0.12);
-        ctx.quadraticCurveTo(
-          x - size * 0.56,
-          y + size * 0.44,
-          x - size * 0.48 + wave * 0.6,
-          y + size * 0.62
-        );
-        ctx.quadraticCurveTo(
-          x,
-          y + size * 0.52 + wave * 0.4,
-          x + size * 0.48 + wave * 0.6,
-          y + size * 0.62
-        );
-        ctx.quadraticCurveTo(
-          x + size * 0.56,
-          y + size * 0.44,
-          x + size * 0.26,
-          y + size * 0.12
-        );
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    };
-
-    const drawEvolutionFront = (
-      x: number,
-      y: number,
-      size: number,
-      tier: number,
-      time: number,
-      mood: MoodState
-    ) => {
-      if (mood === 'muerto') {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.ellipse(
-          x,
-          y - size * 0.56 + Math.sin(time * 3) * 4,
-          size * 0.26,
-          size * 0.08,
-          0,
-          0,
-          Math.PI * 2
-        );
-        ctx.stroke();
-        ctx.restore();
-        return;
-      }
-
-      // Tier 2+: Coach headband
-      if (tier >= 2) {
-        const bandY = y - size * 0.22;
-        const bandW = size * 0.72;
-        const bandH = size * 0.095;
-        const primary =
-          tier >= 6 ? '#D98A16' : tier >= 4 ? '#1E9E63' : '#E85D3F';
-
-        ctx.save();
-        const flutter = Math.sin(time * 7) * 5;
-        ctx.strokeStyle = primary;
-        ctx.lineWidth = bandH * 0.55;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(x + bandW * 0.46, bandY);
-        ctx.quadraticCurveTo(
-          x + bandW * 0.63,
-          bandY + 4 + flutter * 0.5,
-          x + bandW * 0.72,
-          bandY + 14 + flutter
-        );
-        ctx.stroke();
-
-        ctx.fillStyle = primary;
-        ctx.strokeStyle = 'rgba(31,36,45,0.45)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.roundRect(
-          x - bandW / 2,
-          bandY - bandH / 2,
-          bandW,
-          bandH,
-          bandH * 0.5
-        );
-        ctx.fill();
-        ctx.stroke();
-
-        if (tier >= 3) {
-          ctx.fillStyle = '#FDE047';
-          ctx.fillRect(
-            x - bandW * 0.42,
-            bandY - bandH * 0.14,
-            bandW * 0.84,
-            bandH * 0.28
-          );
-        }
-
-        if (tier >= 4) {
-          ctx.fillStyle = '#FFFDF9';
-          ctx.strokeStyle = '#1F242D';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.arc(x, bandY, bandH * 0.58, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#E85D3F';
-          drawStar(ctx, x, bandY, 5, bandH * 0.36, bandH * 0.18);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-
-      // Tier 6+: Radiant Golden Crown
-      if (tier >= 6) {
-        const cy = y - size * 0.52;
-        const cw = size * 0.34;
-        const ch = size * 0.19;
-        ctx.save();
-        ctx.translate(x, cy);
-        ctx.rotate(Math.sin(time * 2.5) * 0.04);
-        ctx.fillStyle = '#FACC15';
-        ctx.strokeStyle = '#9A6300';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(-cw / 2, ch / 2);
-        ctx.lineTo(-cw * 0.56, -ch * 0.45);
-        ctx.lineTo(-cw * 0.18, 0);
-        ctx.lineTo(0, -ch * 0.72);
-        ctx.lineTo(cw * 0.18, 0);
-        ctx.lineTo(cw * 0.56, -ch * 0.45);
-        ctx.lineTo(cw / 2, ch / 2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#E85D3F';
-        ctx.beginPath();
-        ctx.arc(0, ch * 0.12, 4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      // Tier 7+ Infinite Ascension orbiting stars
-      if (tier >= 7) {
-        const starCount = Math.min(12, tier - 6);
-        for (let i = 0; i < starCount; i++) {
-          const ang = time * 1.4 + (Math.PI * 2 * i) / starCount;
-          const sx = x + Math.cos(ang) * size * 0.68;
-          const sy = y - size * 0.1 + Math.sin(ang) * size * 0.34;
-          ctx.save();
-          ctx.fillStyle = '#FDE047';
-          ctx.strokeStyle = '#B45309';
-          ctx.lineWidth = 1.5;
-          drawStar(ctx, sx, sy, 5, 8, 3.8);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(
+        x,
+        y - size * 0.56 + Math.sin(time * 3) * 4,
+        size * 0.26,
+        size * 0.08,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.stroke();
+      ctx.restore();
     };
 
     const drawSpeechBubble = (
@@ -2132,16 +1959,6 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       );
       ctx.fill();
 
-      drawEvolutionBehind(
-        petCenterX,
-        petCenterY,
-        petSize,
-        stage.tier,
-        sim.time,
-        stage.auraColor,
-        mood
-      );
-
       // Draw Entrenagochy sprite (smiling excitedly while juggling!)
       const activeSpriteMood: MoodState =
         sim.juggleActive && mood !== 'muerto' ? 'contento' : mood;
@@ -2178,16 +1995,8 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       }
       ctx.restore();
 
-      // Only draw evolution headband/crown when no custom head accessory is equipped
-      if (equippedHead === 'head_none' || mood === 'muerto') {
-        drawEvolutionFront(
-          petCenterX,
-          petCenterY,
-          petSize,
-          stage.tier,
-          sim.time,
-          mood
-        );
+      if (mood === 'muerto') {
+        drawDeceasedHalo(petCenterX, petCenterY, petSize, sim.time);
       }
 
       // Interactive Head-Juggling Futsal Ball (resting invite OR live airborne rally!)

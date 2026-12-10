@@ -412,7 +412,6 @@ export const EVOLUTION_STAGES: EvolutionStage[] = [
     minLevel: 1,
     name: 'Míster de Patio',
     subtitle: 'Primeros entrenamientos',
-    accessoryDesc: 'Silbato clásico y pizarra básica',
     roomUnlock: 'Pista 40×20 de entrenamiento',
     accentColor: '#64748B',
     auraColor: 'rgba(100, 116, 139, 0.16)',
@@ -422,7 +421,6 @@ export const EVOLUTION_STAGES: EvolutionStage[] = [
     minLevel: 3,
     name: 'Técnico de Regional',
     subtitle: 'Orden en el 3-1 y 4-0',
-    accessoryDesc: 'Cinta deportiva roja de intensidad',
     roomUnlock: 'Conos y setas tácticas en pista',
     accentColor: '#E85D3F',
     auraColor: 'rgba(245, 158, 11, 0.20)',
@@ -432,7 +430,6 @@ export const EVOLUTION_STAGES: EvolutionStage[] = [
     minLevel: 5,
     name: 'Míster de Tercera',
     subtitle: 'Dominio del balón parado',
-    accessoryDesc: 'Cinta dorada de categoría',
     roomUnlock: 'Pizarra táctica avanzada',
     accentColor: '#2B6CB0',
     auraColor: 'rgba(43, 108, 176, 0.24)',
@@ -442,7 +439,6 @@ export const EVOLUTION_STAGES: EvolutionStage[] = [
     minLevel: 8,
     name: 'Entrenador de Segunda',
     subtitle: 'Presión alta y portero-jugador',
-    accessoryDesc: 'Banda de campeón + chispas tácticas',
     roomUnlock: 'Pizarra luminosa de jugadas',
     accentColor: '#1E9E63',
     auraColor: 'rgba(30, 158, 99, 0.24)',
@@ -452,7 +448,6 @@ export const EVOLUTION_STAGES: EvolutionStage[] = [
     minLevel: 11,
     name: 'Míster de Primera',
     subtitle: 'Élite del fútbol sala nacional',
-    accessoryDesc: 'Capa de entrenador + emblema de oro',
     roomUnlock: 'Vitrina de copas en el pabellón',
     accentColor: '#C97A10',
     auraColor: 'rgba(201, 122, 16, 0.28)',
@@ -462,7 +457,6 @@ export const EVOLUTION_STAGES: EvolutionStage[] = [
     minLevel: 15,
     name: 'Leyenda del 40×20',
     subtitle: 'Campeón continental',
-    accessoryDesc: 'Corona dorada + anillo táctico orbital',
     roomUnlock: 'Estandarte de campeón de Futsal',
     accentColor: '#B8860B',
     auraColor: 'rgba(217, 154, 22, 0.32)',
@@ -488,7 +482,6 @@ export function getEvolutionStage(level: number): EvolutionStage {
       minLevel: 20 + (ascension - 1) * 3,
       name: `Ascensión 40×20 ${toRoman(ascension)}`,
       subtitle: 'Evolución constante infinita',
-      accessoryDesc: `Corona suprema + ${ascension} estrella${ascension > 1 ? 's' : ''} de campeón`,
       roomUnlock: 'Pabellón Legendario al máximo',
       accentColor: palette.accent,
       auraColor: palette.aura,
@@ -906,7 +899,7 @@ export const DEFAULT_OWNED_ITEMS: string[] = [
 export const ENERGY_DURATION_SEC = 24 * 60 * 60;
 export const BASE_HUNGER_DRAIN_PER_SEC = 100 / ENERGY_DURATION_SEC;
 
-export const FUN_DURATION_SEC = 18 * 60 * 60;
+export const FUN_DURATION_SEC = 12 * 60 * 60;
 export const BASE_FUN_DRAIN_PER_SEC = 100 / FUN_DURATION_SEC;
 export const MIN_FUN_THRESHOLD = 35;
 export const CRITICAL_FUN_THRESHOLD = 15;

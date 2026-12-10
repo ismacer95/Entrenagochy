@@ -103,7 +103,6 @@ export interface EvolutionStage {
   minLevel: number;
   name: string;
   subtitle: string;
-  accessoryDesc: string;
   roomUnlock: string;
   accentColor: string;
   auraColor: string;
