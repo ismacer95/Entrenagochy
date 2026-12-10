@@ -1,19 +1,20 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { getStore } from '@netlify/blobs';
+import {
+  ensureSchema,
+  Env,
+  jsonResponse,
+  sha256Hex,
+  timingSafeEqualAscii,
+} from './env';
 import {
   computeMvpSummary,
   getCurrentIsoWeekInfo,
-  getMvpStore,
+  loadAllMvpWeeks,
   MVP_QUESTIONS,
   MvpQuestionId,
-  MvpWeekRecord,
   normalizeVoterKey,
-} from './mvp-shared.mts';
-import { listAllSubscriptions } from './push-shared.mts';
+} from './mvp';
+import { listAllSubscriptions } from './push';
 
-const TELEMETRY_STORE_NAME = 'entrenagochy-telemetry';
-const USER_PREFIX = 'users/';
-const LOGS_KEY = 'logs/recent';
 const MAX_LOGS = 1500;
 const DEFAULT_DEV_PASSWORD = 'ismaelcj';
 
@@ -84,33 +85,6 @@ export interface TelemetryStatsSnapshot {
   simSpeed: number;
 }
 
-export interface TelemetryUserRecord {
-  userKey: string;
-  displayName: string;
-  isNamed: boolean;
-  firstSeenAt: number;
-  firstSeenMadrid: string;
-  lastSeenAt: number;
-  lastSeenMadrid: string;
-  sessionsCount: number;
-  deviceIds: string[];
-  userAgents: string[];
-  lastEventType: TelemetryEventType;
-  stats: TelemetryStatsSnapshot | null;
-}
-
-export interface TelemetryAccessEvent {
-  id: string;
-  timestamp: number;
-  isoMadrid: string;
-  type: TelemetryEventType;
-  userKey: string;
-  displayName: string;
-  deviceId: string;
-  userAgent?: string;
-  detail?: Record<string, unknown>;
-}
-
 export interface IncomingTelemetryPayload {
   deviceId: string;
   username?: string;
@@ -137,7 +111,7 @@ const VALID_EVENT_TYPES = new Set<TelemetryEventType>([
   'game_over',
 ]);
 
-export function formatMadridIso(ts: number): string {
+function formatMadridIso(ts: number): string {
   try {
     return new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Europe/Madrid',
@@ -156,17 +130,13 @@ export function formatMadridIso(ts: number): string {
   }
 }
 
-export function getTelemetryStore() {
-  return getStore(TELEMETRY_STORE_NAME);
-}
-
-export function verifyDevPassword(candidate: string): boolean {
-  const expected = (process.env.DEV_EXPORT_PASSWORD || DEFAULT_DEV_PASSWORD).trim();
+async function verifyDevPassword(candidate: string, env: Env): Promise<boolean> {
+  const expected = (env.DEV_EXPORT_PASSWORD || DEFAULT_DEV_PASSWORD).trim();
   const normalizedCandidate = (candidate || '').trim();
   if (!normalizedCandidate) return false;
-  const a = createHash('sha256').update(normalizedCandidate).digest();
-  const b = createHash('sha256').update(expected).digest();
-  return timingSafeEqual(a, b);
+  const a = await sha256Hex(normalizedCandidate);
+  const b = await sha256Hex(expected);
+  return timingSafeEqualAscii(a, b);
 }
 
 function sanitizeStats(raw: unknown): TelemetryStatsSnapshot | null {
@@ -217,10 +187,39 @@ function sanitizeStats(raw: unknown): TelemetryStatsSnapshot | null {
   };
 }
 
+interface TelemetryUserDbRow {
+  user_key: string;
+  display_name: string;
+  is_named: number;
+  first_seen_at: number;
+  first_seen_madrid: string;
+  last_seen_at: number;
+  last_seen_madrid: string;
+  sessions_count: number;
+  device_ids_json: string;
+  user_agents_json: string;
+  last_event_type: string;
+  stats_json: string | null;
+}
+
+interface TelemetryLogDbRow {
+  id: string;
+  timestamp: number;
+  iso_madrid: string;
+  type: string;
+  user_key: string;
+  display_name: string;
+  device_id: string;
+  user_agent: string | null;
+  detail_json: string | null;
+}
+
 export async function recordTelemetryEvent(
+  db: D1Database,
   input: IncomingTelemetryPayload
 ): Promise<void> {
   if (!VALID_EVENT_TYPES.has(input.eventType)) return;
+  await ensureSchema(db);
 
   const cleanDeviceId = (input.deviceId || 'unknown')
     .trim()
@@ -232,154 +231,262 @@ export async function recordTelemetryEvent(
   const userKey = isNamed
     ? normalizedName
     : `anon_${cleanDeviceId || 'unknown'}`;
-  const displayName = isNamed
+  const fallbackDisplayName = isNamed
     ? rawName
     : `Sin identificar (${cleanDeviceId.slice(0, 6) || 'web'})`;
 
-  const store = getTelemetryStore();
   const now = Date.now();
   const nowMadrid = formatMadridIso(now);
-  const userBlobKey = `${USER_PREFIX}${userKey}`;
   const ua = (input.userAgent || '').trim().slice(0, 220);
 
-  const existing = (await store.get(userBlobKey, {
-    type: 'json',
-  })) as TelemetryUserRecord | null;
+  const existing = await db
+    .prepare(
+      `SELECT user_key, display_name, is_named, first_seen_at, first_seen_madrid,
+              last_seen_at, last_seen_madrid, sessions_count, device_ids_json,
+              user_agents_json, last_event_type, stats_json
+       FROM telemetry_users WHERE user_key = ?`
+    )
+    .bind(userKey)
+    .first<TelemetryUserDbRow>();
+
+  const existingDeviceIds = existing
+    ? (JSON.parse(existing.device_ids_json) as string[])
+    : [];
+  const existingUas = existing
+    ? (JSON.parse(existing.user_agents_json) as string[])
+    : [];
+  const existingStats = existing?.stats_json
+    ? (JSON.parse(existing.stats_json) as TelemetryStatsSnapshot)
+    : null;
 
   const nextDeviceIds = Array.from(
-    new Set([...(existing?.deviceIds || []), ...(cleanDeviceId ? [cleanDeviceId] : [])])
+    new Set([...existingDeviceIds, ...(cleanDeviceId ? [cleanDeviceId] : [])])
   ).slice(-10);
-
   const nextUas = Array.from(
-    new Set([...(existing?.userAgents || []), ...(ua ? [ua] : [])])
+    new Set([...existingUas, ...(ua ? [ua] : [])])
   ).slice(-5);
+  const cleanStats = sanitizeStats(input.stats) ?? existingStats;
 
-  const cleanStats = sanitizeStats(input.stats) ?? existing?.stats ?? null;
+  const displayName = isNamed
+    ? rawName
+    : existing?.display_name || fallbackDisplayName;
+  const finalIsNamed = isNamed || Boolean(existing?.is_named) ? 1 : 0;
+  const firstSeenAt = existing?.first_seen_at ?? now;
+  const firstSeenMadrid = existing?.first_seen_madrid ?? nowMadrid;
+  const sessionsCount =
+    (existing?.sessions_count ?? (input.eventType === 'enter' ? 0 : 1)) +
+    (input.eventType === 'enter' ? 1 : 0);
 
-  const updatedUser: TelemetryUserRecord = {
-    userKey,
-    displayName: isNamed ? rawName : existing?.displayName || displayName,
-    isNamed: isNamed || Boolean(existing?.isNamed),
-    firstSeenAt: existing?.firstSeenAt ?? now,
-    firstSeenMadrid: existing?.firstSeenMadrid ?? nowMadrid,
-    lastSeenAt: now,
-    lastSeenMadrid: nowMadrid,
-    sessionsCount:
-      (existing?.sessionsCount ?? (input.eventType === 'enter' ? 0 : 1)) +
-      (input.eventType === 'enter' ? 1 : 0),
-    deviceIds: nextDeviceIds,
-    userAgents: nextUas,
-    lastEventType: input.eventType,
-    stats: cleanStats,
-  };
-
-  await store.setJSON(userBlobKey, updatedUser);
-
-  // Append discrete events (omit pure periodic stats_sync to keep event log clean)
-  if (input.eventType !== 'stats_sync') {
-    const rawLogs = (await store.get(LOGS_KEY, {
-      type: 'json',
-    })) as TelemetryAccessEvent[] | null;
-    const logs = Array.isArray(rawLogs) ? rawLogs : [];
-
-    const entry: TelemetryAccessEvent = {
-      id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
-      timestamp: now,
-      isoMadrid: nowMadrid,
-      type: input.eventType,
+  await db
+    .prepare(
+      `INSERT INTO telemetry_users (
+        user_key, display_name, is_named, first_seen_at, first_seen_madrid,
+        last_seen_at, last_seen_madrid, sessions_count, device_ids_json,
+        user_agents_json, last_event_type, stats_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_key) DO UPDATE SET
+        display_name = excluded.display_name,
+        is_named = excluded.is_named,
+        last_seen_at = excluded.last_seen_at,
+        last_seen_madrid = excluded.last_seen_madrid,
+        sessions_count = excluded.sessions_count,
+        device_ids_json = excluded.device_ids_json,
+        user_agents_json = excluded.user_agents_json,
+        last_event_type = excluded.last_event_type,
+        stats_json = excluded.stats_json`
+    )
+    .bind(
       userKey,
-      displayName: updatedUser.displayName,
-      deviceId: cleanDeviceId,
-      userAgent: ua || undefined,
-      detail: input.detail,
-    };
+      displayName,
+      finalIsNamed,
+      firstSeenAt,
+      firstSeenMadrid,
+      now,
+      nowMadrid,
+      sessionsCount,
+      JSON.stringify(nextDeviceIds),
+      JSON.stringify(nextUas),
+      input.eventType,
+      cleanStats ? JSON.stringify(cleanStats) : null
+    )
+    .run();
 
-    const nextLogs = [entry, ...logs].slice(0, MAX_LOGS);
-    await store.setJSON(LOGS_KEY, nextLogs);
+  if (input.eventType !== 'stats_sync') {
+    const entryId = `${now}-${Math.random().toString(36).slice(2, 8)}`;
+    await db
+      .prepare(
+        `INSERT INTO telemetry_logs (
+          id, timestamp, iso_madrid, type, user_key, display_name, device_id, user_agent, detail_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        entryId,
+        now,
+        nowMadrid,
+        input.eventType,
+        userKey,
+        displayName,
+        cleanDeviceId,
+        ua || null,
+        input.detail ? JSON.stringify(input.detail) : null
+      )
+      .run();
+
+    // Trim oldest logs beyond MAX_LOGS
+    await db
+      .prepare(
+        `DELETE FROM telemetry_logs
+         WHERE id NOT IN (SELECT id FROM telemetry_logs ORDER BY timestamp DESC LIMIT ?)`
+      )
+      .bind(MAX_LOGS)
+      .run()
+      .catch(() => {});
   }
 }
 
-export async function buildDevExportPayload() {
+export async function handleDevTelemetry(
+  req: Request,
+  db: D1Database
+): Promise<Response> {
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed' }, 405);
+  }
+
+  let body: Partial<IncomingTelemetryPayload>;
+  try {
+    body = (await req.json()) as Partial<IncomingTelemetryPayload>;
+  } catch {
+    return jsonResponse({ ok: false, error: 'JSON inválido' }, 400);
+  }
+
+  if (!body?.eventType) {
+    return jsonResponse({ ok: false, error: 'Falta eventType' }, 400);
+  }
+
+  try {
+    await recordTelemetryEvent(db, {
+      deviceId: body.deviceId || 'unknown',
+      username: body.username || '',
+      eventType: body.eventType as TelemetryEventType,
+      stats: body.stats ?? null,
+      detail:
+        body.detail && typeof body.detail === 'object' ? body.detail : undefined,
+      userAgent: req.headers.get('user-agent') || body.userAgent || '',
+    });
+    return jsonResponse({ ok: true });
+  } catch (err) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: 'No se pudo registrar la telemetría.',
+        detail: err instanceof Error ? err.message : String(err),
+      },
+      500
+    );
+  }
+}
+
+export async function buildDevExportPayload(db: D1Database) {
+  await ensureSchema(db);
   const now = Date.now();
-  const telemetryStore = getTelemetryStore();
-  const mvpStore = getMvpStore();
 
-  // 1. Telemetry Users
-  const { blobs: userBlobs } = await telemetryStore.list({ prefix: USER_PREFIX });
-  const usersRaw = await Promise.all(
-    userBlobs.map(
-      (b) => telemetryStore.get(b.key, { type: 'json' }) as Promise<TelemetryUserRecord | null>
+  const { results: userRows } = await db
+    .prepare(
+      `SELECT user_key, display_name, is_named, first_seen_at, first_seen_madrid,
+              last_seen_at, last_seen_madrid, sessions_count, device_ids_json,
+              user_agents_json, last_event_type, stats_json
+       FROM telemetry_users ORDER BY last_seen_at DESC`
     )
-  );
-  const users = usersRaw
-    .filter((u): u is TelemetryUserRecord => Boolean(u && u.userKey))
-    .sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    .all<TelemetryUserDbRow>();
 
-  // 2. Access & Activity Logs
-  const rawLogs = (await telemetryStore.get(LOGS_KEY, {
-    type: 'json',
-  })) as TelemetryAccessEvent[] | null;
-  const accessAndActivityLogs = Array.isArray(rawLogs) ? rawLogs : [];
+  const users = userRows.map((u) => ({
+    userKey: u.user_key,
+    displayName: u.display_name,
+    isNamed: Boolean(u.is_named),
+    firstSeenAt: u.first_seen_at,
+    firstSeenMadrid: u.first_seen_madrid,
+    lastSeenAt: u.last_seen_at,
+    lastSeenMadrid: u.last_seen_madrid,
+    sessionsCount: u.sessions_count,
+    deviceIds: JSON.parse(u.device_ids_json) as string[],
+    userAgents: JSON.parse(u.user_agents_json) as string[],
+    lastEventType: u.last_event_type as TelemetryEventType,
+    stats: u.stats_json
+      ? (JSON.parse(u.stats_json) as TelemetryStatsSnapshot)
+      : null,
+  }));
 
-  // 3. MVP Weekly Records & Ballots
-  const { blobs: weekBlobs } = await mvpStore.list({ prefix: 'week/' });
-  const weekRecordsRaw = await Promise.all(
-    weekBlobs.map(
-      (b) => mvpStore.get(b.key, { type: 'json' }) as Promise<MvpWeekRecord | null>
+  const { results: logRows } = await db
+    .prepare(
+      `SELECT id, timestamp, iso_madrid, type, user_key, display_name, device_id, user_agent, detail_json
+       FROM telemetry_logs ORDER BY timestamp DESC LIMIT ?`
     )
-  );
+    .bind(MAX_LOGS)
+    .all<TelemetryLogDbRow>();
+
+  const accessAndActivityLogs = logRows.map((l) => ({
+    id: l.id,
+    timestamp: l.timestamp,
+    isoMadrid: l.iso_madrid,
+    type: l.type as TelemetryEventType,
+    userKey: l.user_key,
+    displayName: l.display_name,
+    deviceId: l.device_id,
+    userAgent: l.user_agent || undefined,
+    detail: l.detail_json
+      ? (JSON.parse(l.detail_json) as Record<string, unknown>)
+      : undefined,
+  }));
+
+  const weekRecords = await loadAllMvpWeeks(db);
   const questionById = new Map<MvpQuestionId, string>(
     MVP_QUESTIONS.map((q) => [q.id, q.shortLabel])
   );
 
-  const mvpWeeks = weekRecordsRaw
-    .filter((r): r is MvpWeekRecord => Boolean(r && r.weekId && r.ballots))
-    .sort((a, b) => b.weekId.localeCompare(a.weekId))
-    .map((rec) => {
-      const summary = computeMvpSummary(rec);
-      const ballots = Object.values(rec.ballots)
-        .slice()
-        .sort((a, b) => b.submittedAt - a.submittedAt)
-        .map((ballot) => {
-          const answersNamed: Record<string, string> = {};
-          for (const q of MVP_QUESTIONS) {
-            const pid = ballot.answers?.[q.id];
-            answersNamed[questionById.get(q.id) || q.id] = pid
-              ? PLAYER_NAMES[pid] || pid
-              : '';
-          }
-          return {
-            voterKey: ballot.voterKey,
-            voterName: ballot.voterName,
-            submittedAt: ballot.submittedAt,
-            submittedAtMadrid: formatMadridIso(ballot.submittedAt),
-            answers: ballot.answers,
-            answersNamed,
-          };
-        });
+  const mvpWeeks = weekRecords.map((rec) => {
+    const summary = computeMvpSummary(rec);
+    const ballots = Object.values(rec.ballots)
+      .slice()
+      .sort((a, b) => b.submittedAt - a.submittedAt)
+      .map((ballot) => {
+        const answersNamed: Record<string, string> = {};
+        for (const q of MVP_QUESTIONS) {
+          const pid = ballot.answers?.[q.id];
+          answersNamed[questionById.get(q.id) || q.id] = pid
+            ? PLAYER_NAMES[pid] || pid
+            : '';
+        }
+        return {
+          voterKey: ballot.voterKey,
+          voterName: ballot.voterName,
+          submittedAt: ballot.submittedAt,
+          submittedAtMadrid: formatMadridIso(ballot.submittedAt),
+          answers: ballot.answers,
+          answersNamed,
+        };
+      });
 
-      return {
-        weekId: rec.weekId,
-        weekLabel: rec.weekLabel,
-        updatedAt: rec.updatedAt,
-        updatedAtMadrid: formatMadridIso(rec.updatedAt),
-        totalVoters: summary.totalVoters,
-        voterNames: summary.voterNames,
-        winnerPoints: summary.winnerPoints,
-        winnerNames: summary.winnerIds.map((id) => PLAYER_NAMES[id] || id),
-        leaderboard: summary.leaderboard.map((row) => ({
-          ...row,
-          playerName: PLAYER_NAMES[row.playerId] || row.playerId,
-        })),
-        categoryLeaders: summary.categoryLeaders.map((cat) => ({
-          ...cat,
-          playerNames: cat.playerIds.map((id) => PLAYER_NAMES[id] || id),
-        })),
-        ballots,
-      };
-    });
+    return {
+      weekId: rec.weekId,
+      weekLabel: rec.weekLabel,
+      updatedAt: rec.updatedAt,
+      updatedAtMadrid: formatMadridIso(rec.updatedAt),
+      totalVoters: summary.totalVoters,
+      voterNames: summary.voterNames,
+      winnerPoints: summary.winnerPoints,
+      winnerNames: summary.winnerIds.map((id) => PLAYER_NAMES[id] || id),
+      leaderboard: summary.leaderboard.map((row) => ({
+        ...row,
+        playerName: PLAYER_NAMES[row.playerId] || row.playerId,
+      })),
+      categoryLeaders: summary.categoryLeaders.map((cat) => ({
+        ...cat,
+        playerNames: cat.playerIds.map((id) => PLAYER_NAMES[id] || id),
+      })),
+      ballots,
+    };
+  });
 
-  // Enrich user records with MVP vote count if they voted
   const votesByVoterKey = new Map<
     string,
     { count: number; weeks: string[]; lastVotedAt: number }
@@ -408,35 +515,30 @@ export async function buildDevExportPayload() {
     };
   });
 
-  // 4. Push Subscribers (sanitized: omit secret keys/endpoint paths)
-  const pushRecords = await listAllSubscriptions().catch(() => []);
-  const pushSubscribers = pushRecords
-    .slice()
-    .sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0))
-    .map((p) => {
-      let endpointHost = 'unknown';
-      try {
-        endpointHost = new URL(p.subscription.endpoint).host;
-      } catch {
-        // ignore invalid URL
-      }
-      return {
-        id: p.id,
-        endpointHost,
-        createdAt: p.createdAt,
-        createdAtMadrid: formatMadridIso(p.createdAt),
-        lastActiveAt: p.lastActiveAt,
-        lastActiveMadrid: formatMadridIso(p.lastActiveAt),
-        lastNotifiedAt: p.lastNotifiedAt ?? null,
-        lastNotifiedMadrid: p.lastNotifiedAt
-          ? formatMadridIso(p.lastNotifiedAt)
-          : null,
-        lastMvpNotifiedWeek: p.lastMvpNotifiedWeek ?? null,
-        userAgent: p.userAgent ?? null,
-      };
-    });
+  const pushRecords = await listAllSubscriptions(db).catch(() => []);
+  const pushSubscribers = pushRecords.map((p) => {
+    let endpointHost = 'unknown';
+    try {
+      endpointHost = new URL(p.subscription.endpoint).host;
+    } catch {
+      // ignore invalid URL
+    }
+    return {
+      id: p.id,
+      endpointHost,
+      createdAt: p.createdAt,
+      createdAtMadrid: formatMadridIso(p.createdAt),
+      lastActiveAt: p.lastActiveAt,
+      lastActiveMadrid: formatMadridIso(p.lastActiveAt),
+      lastNotifiedAt: p.lastNotifiedAt ?? null,
+      lastNotifiedMadrid: p.lastNotifiedAt
+        ? formatMadridIso(p.lastNotifiedAt)
+        : null,
+      lastMvpNotifiedWeek: p.lastMvpNotifiedWeek ?? null,
+      userAgent: p.userAgent ?? null,
+    };
+  });
 
-  // 5. Global Summaries
   const ms24h = 24 * 60 * 60 * 1000;
   const ms7d = 7 * ms24h;
   const { weekId: currentWeekId, weekLabel: currentWeekLabel } =
@@ -480,7 +582,7 @@ export async function buildDevExportPayload() {
 
   return {
     schemaVersion: '1.0',
-    source: 'netlify-cloud' as const,
+    source: 'cloudflare-d1' as const,
     generatedAt: now,
     generatedAtMadrid: formatMadridIso(now),
     summary: {
@@ -560,4 +662,38 @@ export async function buildDevExportPayload() {
     accessAndActivityLogs,
     pushSubscribers,
   };
+}
+
+export async function handleDevExport(req: Request, env: Env): Promise<Response> {
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed' }, 405);
+  }
+
+  let body: { password?: string };
+  try {
+    body = (await req.json()) as { password?: string };
+  } catch {
+    return jsonResponse({ ok: false, error: 'JSON inválido.' }, 400);
+  }
+
+  if (!(await verifyDevPassword(body?.password || '', env))) {
+    return jsonResponse(
+      { ok: false, error: 'Contraseña de desarrollador incorrecta.' },
+      401
+    );
+  }
+
+  try {
+    const exportData = await buildDevExportPayload(env.DB);
+    return jsonResponse({ ok: true, exportData });
+  } catch (err) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: 'No se pudieron recopilar los logs en Cloudflare D1.',
+        detail: err instanceof Error ? err.message : String(err),
+      },
+      500
+    );
+  }
 }

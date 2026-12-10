@@ -460,8 +460,8 @@ export const MvpModal: React.FC<MvpModalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1F242D]/10 bg-[#F8F4EC] px-4 py-3 sm:px-6">
           <span className="text-[11px] font-medium text-[#5B6474]">
             {mvpState?.source === 'local'
-              ? 'Modo local · En Netlify los votos se comparten con todo el equipo'
-              : 'Sincronizado en vivo con Netlify para todo el equipo'}
+              ? 'Modo local · En la nube los votos se comparten con todo el equipo'
+              : 'Sincronizado en vivo en la nube para todo el equipo'}
           </span>
 
           {tab === 'vote' && (

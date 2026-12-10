@@ -142,7 +142,7 @@ export interface DevExportPushSubscriber {
 
 export interface DevExportPayload {
   schemaVersion: string;
-  source: 'netlify-cloud' | 'local-offline';
+  source: 'cloudflare-d1' | 'netlify-cloud' | 'local-offline';
   generatedAt: number;
   generatedAtMadrid: string;
   offlineFallbackNote?: string;

@@ -223,19 +223,21 @@ export const DevExportModal: React.FC<DevExportModalProps> = ({
               <div className="flex items-center gap-2 text-xs">
                 <span
                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-bold ${
-                    exportData.source === 'netlify-cloud'
+                    exportData.source === 'cloudflare-d1' || exportData.source === 'netlify-cloud'
                       ? 'border-[#1E9E63]/30 bg-[#ECFDF5] text-[#15803D]'
                       : 'border-[#D97706]/30 bg-[#FFFBEB] text-[#B45309]'
                   }`}
                 >
-                  {exportData.source === 'netlify-cloud' ? (
+                  {exportData.source === 'cloudflare-d1' || exportData.source === 'netlify-cloud' ? (
                     <Cloud className="h-3.5 w-3.5" />
                   ) : (
                     <HardDrive className="h-3.5 w-3.5" />
                   )}
-                  {exportData.source === 'netlify-cloud'
-                    ? 'Netlify Cloud'
-                    : 'Offline Local'}
+                  {exportData.source === 'cloudflare-d1'
+                    ? 'Cloudflare D1'
+                    : exportData.source === 'netlify-cloud'
+                      ? 'Netlify Cloud'
+                      : 'Offline Local'}
                 </span>
                 <span className="font-mono-num text-[11px] text-[#5B6474]">
                   {formatShortDate(exportData.generatedAtMadrid)}

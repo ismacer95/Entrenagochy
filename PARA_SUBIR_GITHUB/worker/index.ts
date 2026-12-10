@@ -1,0 +1,64 @@
+import { handleDevExport, handleDevTelemetry } from './dev';
+import { Env, jsonResponse } from './env';
+import { handleMvpState, handleMvpVote } from './mvp';
+import {
+  handlePushConfig,
+  handlePushHeartbeat,
+  handlePushSubscribe,
+  handlePushTest,
+  handlePushUnsubscribe,
+  runScheduledReminders,
+} from './push';
+
+function extractRouteName(pathname: string): string | null {
+  const prefixes = ['/.netlify/functions/', '/api/'];
+  for (const prefix of prefixes) {
+    if (pathname.startsWith(prefix)) {
+      return pathname.slice(prefix.length).replace(/\/+$/, '');
+    }
+  }
+  return null;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const route = extractRouteName(url.pathname);
+
+    if (route !== null) {
+      switch (route) {
+        case 'push-config':
+          return handlePushConfig(env);
+        case 'push-subscribe':
+          return handlePushSubscribe(request, env);
+        case 'push-unsubscribe':
+          return handlePushUnsubscribe(request, env.DB);
+        case 'push-heartbeat':
+          return handlePushHeartbeat(request, env.DB);
+        case 'push-test':
+          return handlePushTest(request, env);
+        case 'mvp-state':
+          return handleMvpState(request, env.DB);
+        case 'mvp-vote':
+          return handleMvpVote(request, env.DB);
+        case 'dev-telemetry':
+          return handleDevTelemetry(request, env.DB);
+        case 'dev-export':
+          return handleDevExport(request, env);
+        default:
+          return jsonResponse({ error: 'Endpoint not found' }, 404);
+      }
+    }
+
+    // Serve static files from dist/ (with SPA fallback)
+    return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(runScheduledReminders(env));
+  },
+} satisfies ExportedHandler<Env>;
