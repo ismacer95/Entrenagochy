@@ -13,6 +13,7 @@ export interface StoredPushRecord {
   updatedAt: number;
   lastActiveAt: number;
   lastNotifiedAt?: number;
+  lastMvpNotifiedWeek?: string;
   userAgent?: string;
 }
 

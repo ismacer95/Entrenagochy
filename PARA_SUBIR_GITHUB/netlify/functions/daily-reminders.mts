@@ -1,4 +1,5 @@
 import type { Config } from '@netlify/functions';
+import { getCurrentIsoWeekInfo } from './mvp-shared.mts';
 import {
   getPushStore,
   getVapidConfig,
@@ -35,17 +36,46 @@ export default async function handler(): Promise<Response> {
   const now = Date.now();
   const store = getPushStore();
   const records = await listAllSubscriptions();
+  const { weekId, isMonday, madridHour } = getCurrentIsoWeekInfo(new Date(now));
+  const shouldSendMondayMvp = isMonday && madridHour >= 10;
 
   let sent = 0;
+  let mvpSent = 0;
   let skipped = 0;
   let expired = 0;
   let failed = 0;
 
   for (const rec of records) {
-    const lastActive = rec.lastActiveAt || rec.updatedAt || rec.createdAt || now;
+    let currentRec = rec;
+
+    // 1) Monday MVP voting reminder (once per ISO week, Monday from 10:00 Europe/Madrid)
+    if (shouldSendMondayMvp && currentRec.lastMvpNotifiedWeek !== weekId) {
+      const mvpRes = await sendPushSafe(currentRec, {
+        title: '🏆 ¡Lunes de votación MVP!',
+        body: 'Entra en Entrenagochy, vota las 6 preguntas del partido y descubre quién lidera el MVP de la semana.',
+        url: '/?open=mvp',
+        tag: `entrenagochy-mvp-${weekId}`,
+      });
+      if (mvpRes === 'sent') {
+        mvpSent += 1;
+        currentRec = {
+          ...currentRec,
+          lastMvpNotifiedWeek: weekId,
+        };
+        await store.setJSON(currentRec.id, currentRec);
+      } else if (mvpRes === 'expired') {
+        expired += 1;
+        continue;
+      } else {
+        failed += 1;
+      }
+    }
+
+    const lastActive =
+      currentRec.lastActiveAt || currentRec.updatedAt || currentRec.createdAt || now;
     const elapsedSinceVisit = now - lastActive;
-    const elapsedSinceLastNotif = rec.lastNotifiedAt
-      ? now - rec.lastNotifiedAt
+    const elapsedSinceLastNotif = currentRec.lastNotifiedAt
+      ? now - currentRec.lastNotifiedAt
       : Infinity;
 
     if (
@@ -57,11 +87,11 @@ export default async function handler(): Promise<Response> {
     }
 
     const msgIdx =
-      (Math.floor(now / (24 * 60 * 60 * 1000)) + rec.id.charCodeAt(4)) %
+      (Math.floor(now / (24 * 60 * 60 * 1000)) + currentRec.id.charCodeAt(4)) %
       REMINDER_MESSAGES.length;
     const msg = REMINDER_MESSAGES[msgIdx];
 
-    const res = await sendPushSafe(rec, {
+    const res = await sendPushSafe(currentRec, {
       title: msg.title,
       body: msg.body,
       url: '/',
@@ -70,8 +100,8 @@ export default async function handler(): Promise<Response> {
 
     if (res === 'sent') {
       sent += 1;
-      await store.setJSON(rec.id, {
-        ...rec,
+      await store.setJSON(currentRec.id, {
+        ...currentRec,
         lastNotifiedAt: now,
       });
     } else if (res === 'expired') {
@@ -82,7 +112,15 @@ export default async function handler(): Promise<Response> {
   }
 
   return new Response(
-    JSON.stringify({ ok: true, checked: records.length, sent, skipped, expired, failed }),
+    JSON.stringify({
+      ok: true,
+      checked: records.length,
+      sent,
+      mvpSent,
+      skipped,
+      expired,
+      failed,
+    }),
     { status: 200, headers: { 'content-type': 'application/json' } }
   );
 }

@@ -7,6 +7,7 @@ import {
   Menu,
   ShoppingBag,
   Sparkles,
+  Trophy,
   Utensils,
   X,
 } from 'lucide-react';
@@ -16,9 +17,11 @@ import { FoodIcon } from './components/FoodIcon';
 import { FutsalQuizModal } from './components/FutsalQuizModal';
 import { GameOverModal } from './components/GameOverModal';
 import { GymCanvas } from './components/GymCanvas';
+import { MvpModal } from './components/MvpModal';
 import { PauseModal } from './components/PauseModal';
 import { ShopModal } from './components/ShopModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { UserIdentityModal } from './components/UserIdentityModal';
 import { soundEngine } from './game/audio';
 import {
   FOOD_CATALOG,
@@ -30,6 +33,16 @@ import {
   MOOD_META,
 } from './game/constants';
 import { COACH_PRANKS } from './game/futsalQuestions';
+import {
+  fetchMvpState,
+  hasSeenMondayMvpNotice,
+  loadSavedUsername,
+  markMondayMvpNoticeSeen,
+  MvpQuestionId,
+  MvpStateResult,
+  saveUsername,
+  submitMvpVote,
+} from './game/mvp';
 import {
   BrowserNotifPermission,
   DailyPushStatus,
@@ -76,7 +89,7 @@ import {
   SpriteSet,
 } from './game/types';
 
-type ActiveModal = 'none' | 'evolution' | 'quiz' | 'alerts' | 'shop';
+type ActiveModal = 'none' | 'evolution' | 'quiz' | 'alerts' | 'shop' | 'mvp';
 
 export default function App() {
   const initialSave = useMemo(() => loadSavedGame(), []);
@@ -97,6 +110,13 @@ export default function App() {
   const [sprites, setSprites] = useState<SpriteSet | null>(null);
 
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
+  const [username, setUsername] = useState<string>(() => loadSavedUsername());
+  const [identityModalOpen, setIdentityModalOpen] = useState<boolean>(
+    () => !loadSavedUsername()
+  );
+  const [mvpState, setMvpState] = useState<MvpStateResult | null>(null);
+  const [mvpLoading, setMvpLoading] = useState<boolean>(false);
+  const [mvpSubmitting, setMvpSubmitting] = useState<boolean>(false);
   const [foodTrayOpen, setFoodTrayOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
@@ -176,6 +196,21 @@ export default function App() {
     const status = await getDailyPushStatus();
     setDailyPushStatus(status);
   }, []);
+
+  const refreshMvpState = useCallback(async (voter?: string) => {
+    const nameToUse = (voter ?? username).trim();
+    setMvpLoading(true);
+    try {
+      const state = await fetchMvpState(nameToUse);
+      setMvpState(state);
+    } finally {
+      setMvpLoading(false);
+    }
+  }, [username]);
+
+  useEffect(() => {
+    refreshMvpState(username);
+  }, [username, refreshMvpState]);
 
   useEffect(() => {
     registerPwaServiceWorker().then(() => {
@@ -277,9 +312,14 @@ export default function App() {
     [issueCommand, pushAlert]
   );
 
-  // Core simulation tick (4x/sec while PLAYING; paused inside Quiz and Shop modals)
+  // Core simulation tick (4x/sec while PLAYING; paused inside Quiz, Shop and MVP modals)
   useEffect(() => {
-    if (phase !== 'PLAYING' || activeModal === 'quiz' || activeModal === 'shop') {
+    if (
+      phase !== 'PLAYING' ||
+      activeModal === 'quiz' ||
+      activeModal === 'shop' ||
+      activeModal === 'mvp'
+    ) {
       return;
     }
 
@@ -451,6 +491,80 @@ export default function App() {
   useEffect(() => {
     syncDocumentTitleAlert(pet.hunger, phase === 'PLAYING');
   }, [Math.floor(pet.hunger), phase]);
+
+  // Automatic Monday MVP voting reminder (once per week when user hasn't voted yet)
+  useEffect(() => {
+    if (phase !== 'PLAYING' || !mvpState || !username) return;
+    const { isMonday, hasVoted, summary } = mvpState;
+    if (isMonday && !hasVoted && !hasSeenMondayMvpNotice(summary.weekId)) {
+      markMondayMvpNoticeSeen(summary.weekId);
+      pushAlert(
+        '🏆 ¡Lunes de votación MVP!',
+        'Vota las 6 preguntas del partido y descubre quién lidera el MVP de la semana.',
+        'evolution',
+        { sendBrowser: true, playSound: false }
+      );
+    }
+  }, [phase, mvpState, username, pushAlert]);
+
+  // Deep-link from Monday Push notification (/?open=mvp)
+  useEffect(() => {
+    if (phase !== 'PLAYING' || !username) return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('open') === 'mvp') {
+        url.searchParams.delete('open');
+        window.history.replaceState({}, '', url.pathname + url.search);
+        setActiveModal('mvp');
+        refreshMvpState(username);
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }, [phase, username, refreshMvpState]);
+
+  const handleSaveUsername = useCallback(
+    (name: string) => {
+      soundEngine.playUiClick();
+      const saved = saveUsername(name);
+      setUsername(saved);
+      setIdentityModalOpen(false);
+      refreshMvpState(saved);
+    },
+    [refreshMvpState]
+  );
+
+  const handleOpenMvpModal = useCallback(() => {
+    soundEngine.playUiClick();
+    if (!username) {
+      setIdentityModalOpen(true);
+      return;
+    }
+    setActiveModal('mvp');
+    refreshMvpState(username);
+  }, [username, refreshMvpState]);
+
+  const handleSubmitMvpVote = useCallback(
+    async (answers: Record<MvpQuestionId, CharacterId>) => {
+      if (!username) {
+        setIdentityModalOpen(true);
+        return { ok: false, error: 'Primero indica tu nombre de usuario.' };
+      }
+      setMvpSubmitting(true);
+      try {
+        const res = await submitMvpVote(username, answers);
+        setMvpState(res);
+        if (res.ok) {
+          soundEngine.playCashReward();
+          return { ok: true };
+        }
+        return { ok: false, error: res.error };
+      } finally {
+        setMvpSubmitting(false);
+      }
+    },
+    [username]
+  );
 
   // Flush localStorage immediately when mobile browser backgrounds or closes the tab/PWA
   useEffect(() => {
@@ -948,7 +1062,12 @@ export default function App() {
         equippedBall={pet.equippedBall}
         phase={phase}
         command={command}
-        suspended={activeModal === 'quiz' || activeModal === 'shop'}
+        suspended={
+          activeModal === 'quiz' ||
+          activeModal === 'shop' ||
+          activeModal === 'mvp' ||
+          identityModalOpen
+        }
         onHeadJuggleFinished={handleHeadJuggleFinished}
         onFoodConsumed={handleFoodConsumed}
       />
@@ -1099,9 +1218,28 @@ export default function App() {
               </div>
             </div>
 
-            {/* Compact Always-Visible Prank Button tucked neatly below top-right */}
+            {/* Compact Always-Visible MVP & Prank Buttons tucked neatly below top-right */}
             {phase === 'PLAYING' && pet.hunger > 0 && (
-              <div className="flex justify-end">
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleOpenMvpModal}
+                  aria-label="Votación MVP de la semana y resultados del equipo"
+                  title="Votar MVP de la semana y ver resultados"
+                  className="tactile-btn pointer-events-auto relative inline-flex min-h-[26px] items-center gap-1 whitespace-nowrap rounded-lg border-2 border-[#1F242D] bg-[#573E8C] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-[0_2px_0_#1F242D] hover:bg-[#49327A] sm:min-h-[32px] sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-[11px]"
+                >
+                  <Trophy className="h-3 w-3 shrink-0 text-[#FACC15] sm:h-3.5 sm:w-3.5" />
+                  <span>MVP</span>
+                  {(mvpState?.summary.totalVoters ?? 0) > 0 && (
+                    <span className="font-mono-num text-[10px] font-bold text-[#FDE047]">
+                      · {mvpState?.summary.totalVoters}
+                    </span>
+                  )}
+                  {mvpState?.isMonday && !mvpState.hasVoted && (
+                    <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-[#1F242D] bg-[#EF4444]" />
+                  )}
+                </button>
+
                 <div className="pointer-events-auto group relative">
                   <button
                     type="button"
@@ -1167,6 +1305,20 @@ export default function App() {
                     {activeToast.message}
                   </p>
                 </div>
+
+                {activeToast.severity === 'evolution' &&
+                  activeToast.title.includes('MVP') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveToast(null);
+                        handleOpenMvpModal();
+                      }}
+                      className="tactile-btn min-h-[36px] shrink-0 whitespace-nowrap rounded-lg border border-[#1F242D] bg-[#573E8C] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#49327A]"
+                    >
+                      Votar MVP
+                    </button>
+                  )}
 
                 {activeToast.severity === 'info' && (
                   <button
@@ -1395,6 +1547,28 @@ export default function App() {
           onOpenEvolution={() => openModal('evolution')}
           onOpenAlerts={() => openModal('alerts')}
           onRestart={handleResetGame}
+        />
+      )}
+
+      {activeModal === 'mvp' && (
+        <MvpModal
+          username={username || 'Jugadora'}
+          mvpState={mvpState}
+          loading={mvpLoading}
+          submitting={mvpSubmitting}
+          onRefresh={() => refreshMvpState(username)}
+          onSubmitVote={handleSubmitMvpVote}
+          onEditUsername={() => setIdentityModalOpen(true)}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {identityModalOpen && (
+        <UserIdentityModal
+          initialName={username}
+          allowCancel={Boolean(username)}
+          onSave={handleSaveUsername}
+          onCancel={() => setIdentityModalOpen(false)}
         />
       )}
 
