@@ -1,3 +1,4 @@
+import { recordTelemetryEvent } from './dev-shared.mts';
 import {
   computeMvpSummary,
   getCurrentIsoWeekInfo,
@@ -17,11 +18,13 @@ export default async function handler(req: Request): Promise<Response> {
 
   let body: {
     voterName?: string;
+    deviceId?: string;
     answers?: Partial<Record<MvpQuestionId, string>>;
   };
   try {
     body = (await req.json()) as {
       voterName?: string;
+      deviceId?: string;
       answers?: Partial<Record<MvpQuestionId, string>>;
     };
   } catch {
@@ -65,6 +68,18 @@ export default async function handler(req: Request): Promise<Response> {
     record.ballots[voterKey] = myBallot;
     record.updatedAt = now;
     await saveWeekRecord(record);
+
+    await recordTelemetryEvent({
+      deviceId: body.deviceId || 'mvp-web',
+      username: rawName,
+      eventType: 'mvp_vote',
+      detail: {
+        weekId,
+        weekLabel,
+        answers: cleanAnswers,
+      },
+      userAgent: req.headers.get('user-agent') || '',
+    }).catch(() => {});
 
     const summary = computeMvpSummary(record);
     return jsonResponse({

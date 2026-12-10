@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AlertsPanel } from './components/AlertsPanel';
+import { DevExportModal } from './components/DevExportModal';
 import { EvolutionModal } from './components/EvolutionModal';
 import { FoodIcon } from './components/FoodIcon';
 import { FutsalQuizModal } from './components/FutsalQuizModal';
@@ -40,6 +41,13 @@ import {
   MIN_FUN_THRESHOLD,
   MOOD_META,
 } from './game/constants';
+import {
+  buildStatsSnapshot,
+  getOrCreateDeviceId,
+  TelemetryEventType,
+  trackSessionEntryOnce,
+  trackTelemetryEvent,
+} from './game/devTelemetry';
 import { COACH_PRANKS } from './game/futsalQuestions';
 import {
   fetchMvpState,
@@ -105,7 +113,8 @@ type ActiveModal =
   | 'play'
   | 'alerts'
   | 'shop'
-  | 'mvp';
+  | 'mvp'
+  | 'dev';
 
 export default function App() {
   const initialSave = useMemo(() => loadSavedGame(), []);
@@ -174,6 +183,7 @@ export default function App() {
 
   const commandSeqRef = useRef(1);
   const lastPrankIdxRef = useRef(-1);
+  const lastTelemetrySyncRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const petRef = useRef<PetState>(pet);
   petRef.current = pet;
@@ -298,6 +308,51 @@ export default function App() {
     [browserNotifsEnabled, soundAlertsEnabled, sprites]
   );
 
+  const emitTelemetry = useCallback(
+    (
+      eventType: TelemetryEventType,
+      targetPet: PetState = petRef.current,
+      detail?: Record<string, unknown>,
+      overrideUsername?: string
+    ) => {
+      const currentMood = getMoodFromState(
+        targetPet.hunger,
+        targetPet.anger,
+        targetPet.fun
+      );
+      trackTelemetryEvent(eventType, {
+        username: overrideUsername !== undefined ? overrideUsername : username,
+        stats: buildStatsSnapshot(targetPet, currentMood, simSpeed),
+        detail,
+      });
+    },
+    [username, simSpeed]
+  );
+
+  // Track initial session entry & sync stats when leaving/hiding tab
+  useEffect(() => {
+    const currentMood = getMoodFromState(
+      petRef.current.hunger,
+      petRef.current.anger,
+      petRef.current.fun
+    );
+    trackSessionEntryOnce(
+      username,
+      buildStatsSnapshot(petRef.current, currentMood, simSpeed)
+    );
+  }, [username, simSpeed]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        emitTelemetry('stats_sync');
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () =>
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [emitTelemetry]);
+
   const handleGrowthEvents = useCallback(
     (outcome: {
       leveledUp: boolean;
@@ -319,15 +374,22 @@ export default function App() {
           'evolution',
           { sendBrowser: true, playSound: false }
         );
+        emitTelemetry('evolution', petRef.current, {
+          newLevel: outcome.newLevel,
+          stageName: outcome.newStageName,
+        });
       } else if (outcome.leveledUp) {
         soundEngine.playLevelUp();
         issueCommand({
           type: 'LEVEL_UP',
           label: `¡Nivel ${outcome.newLevel}!`,
         });
+        emitTelemetry('level_up', petRef.current, {
+          newLevel: outcome.newLevel,
+        });
       }
     },
-    [issueCommand, pushAlert]
+    [issueCommand, pushAlert, emitTelemetry]
   );
 
   // Core simulation tick (4x/sec while PLAYING; paused inside Quiz, Play, Shop and MVP modals)
@@ -373,6 +435,7 @@ export default function App() {
         soundEngine.playGameOver();
         setPhase('GAME_OVER');
         setActiveModal('none');
+        emitTelemetry('game_over', outcome.pet);
         pushAlert(
           'El míster se quedó sin energía',
           'La energía llegó al 0%. Puedes revivirlo cuando quieras.',
@@ -499,6 +562,11 @@ export default function App() {
       simSpeed,
     });
     setHasSavedProgress(true);
+    const now = Date.now();
+    if (now - lastTelemetrySyncRef.current >= 20000) {
+      lastTelemetrySyncRef.current = now;
+      emitTelemetry('stats_sync', pet);
+    }
   }, [
     pet.level,
     pet.money,
@@ -519,6 +587,7 @@ export default function App() {
     soundAlertsEnabled,
     simSpeed,
     phase,
+    emitTelemetry,
   ]);
 
   useEffect(() => {
@@ -563,8 +632,9 @@ export default function App() {
       setUsername(saved);
       setIdentityModalOpen(false);
       refreshMvpState(saved);
+      emitTelemetry('identify', petRef.current, { savedName: saved }, saved);
     },
-    [refreshMvpState]
+    [refreshMvpState, emitTelemetry]
   );
 
   const handleOpenMvpModal = useCallback(() => {
@@ -585,10 +655,21 @@ export default function App() {
       }
       setMvpSubmitting(true);
       try {
-        const res = await submitMvpVote(username, answers);
+        const res = await submitMvpVote(
+          username,
+          answers,
+          getOrCreateDeviceId()
+        );
         setMvpState(res);
         if (res.ok) {
           soundEngine.playCashReward();
+          if (res.source === 'local') {
+            emitTelemetry('mvp_vote', petRef.current, {
+              weekId: res.summary.weekId,
+              source: 'local',
+              answers,
+            });
+          }
           return { ok: true };
         }
         return { ok: false, error: res.error };
@@ -596,7 +677,7 @@ export default function App() {
         setMvpSubmitting(false);
       }
     },
-    [username]
+    [username, emitTelemetry]
   );
 
   // Flush localStorage immediately when mobile browser backgrounds or closes the tab/PWA
@@ -669,6 +750,7 @@ export default function App() {
       const outcome = applyFeedAction(petRef.current, food);
       petRef.current = outcome.pet;
       setPet(outcome.pet);
+      emitTelemetry('feed', outcome.pet, { foodId: food.id });
 
       if (outcome.pet.hunger >= 45) {
         setActiveToast((curr) =>
@@ -681,7 +763,7 @@ export default function App() {
         handleGrowthEvents(outcome);
       }
     },
-    [handleGrowthEvents]
+    [handleGrowthEvents, emitTelemetry]
   );
 
   // Futsal Quiz outcomes
@@ -691,6 +773,7 @@ export default function App() {
       const outcome = applyQuizCorrect(petRef.current, question);
       petRef.current = outcome.pet;
       setPet(outcome.pet);
+      emitTelemetry('quiz_correct', outcome.pet, { questionId: question.id });
 
       issueCommand({
         type: 'QUIZ_CORRECT',
@@ -702,7 +785,7 @@ export default function App() {
         handleGrowthEvents(outcome);
       }
     },
-    [issueCommand, handleGrowthEvents]
+    [issueCommand, handleGrowthEvents, emitTelemetry]
   );
 
   const handleQuizWrong = useCallback(
@@ -713,13 +796,14 @@ export default function App() {
       const angered = applyQuizWrong(petRef.current);
       petRef.current = angered;
       setPet(angered);
+      emitTelemetry('quiz_wrong', angered);
 
       issueCommand({
         type: 'QUIZ_WRONG',
         label: shout,
       });
     },
-    [issueCommand]
+    [issueCommand, emitTelemetry]
   );
 
   // Head Juggling Mini-game reward outcome
@@ -728,6 +812,11 @@ export default function App() {
       const outcome = applyHeadJuggleReward(petRef.current, headers);
       petRef.current = outcome.pet;
       setPet(outcome.pet);
+      if (outcome.isNewRecord) {
+        emitTelemetry('header_record', outcome.pet, { headers });
+      } else if (headers > 0) {
+        emitTelemetry('stats_sync', outcome.pet);
+      }
 
       const earnedMoney = outcome.earnedMoney ?? 0;
       if (earnedMoney > 0) {
@@ -752,7 +841,7 @@ export default function App() {
         fatigueCost: outcome.fatigueCost,
       };
     },
-    [issueCommand, handleGrowthEvents]
+    [issueCommand, handleGrowthEvents, emitTelemetry]
   );
 
   // Tactical Play Builder ("Jugar") completion reward
@@ -764,6 +853,10 @@ export default function App() {
       });
       petRef.current = outcome.pet;
       setPet(outcome.pet);
+      emitTelemetry('play_completed', outcome.pet, {
+        playName: summary.playName,
+        hadMistakes: summary.hadMistakes,
+      });
 
       if (outcome.pet.fun >= MIN_FUN_THRESHOLD) {
         alertFlagsRef.current.warnedFun35 = false;
@@ -793,7 +886,7 @@ export default function App() {
         newFun: outcome.pet.fun,
       };
     },
-    [issueCommand, handleGrowthEvents]
+    [issueCommand, handleGrowthEvents, emitTelemetry]
   );
 
   // Compact always-visible prank button handler
@@ -816,6 +909,7 @@ export default function App() {
     const funDrop = Math.max(0, Math.round(prevFun - updated.fun));
     petRef.current = updated;
     setPet(updated);
+    emitTelemetry('prank', updated, { prankId: prank.id, funDrop });
 
     issueCommand({
       type: 'PRANK',
@@ -826,7 +920,7 @@ export default function App() {
           ? `-${funDrop}% Diversión · ${prank.title}`
           : `Putada #${updated.pranksPulled}: ${prank.title}`,
     });
-  }, [phase, prankCooldown, issueCommand]);
+  }, [phase, prankCooldown, issueCommand, emitTelemetry]);
 
   // Buy or equip coach/ball customization item
   const handleBuyOrEquipItem = useCallback(
@@ -937,7 +1031,8 @@ export default function App() {
     };
     setPhase('PLAYING');
     issueCommand({ type: 'PET', label: '¡A calentar al 40×20!' });
-  }, [issueCommand]);
+    emitTelemetry('reset', fresh);
+  }, [issueCommand, emitTelemetry]);
 
   const handleToggleMute = useCallback(() => {
     const next = !muted;
@@ -1735,7 +1830,16 @@ export default function App() {
           }}
           onOpenEvolution={() => openModal('evolution')}
           onOpenAlerts={() => openModal('alerts')}
+          onOpenDevTools={() => openModal('dev')}
           onRestart={handleResetGame}
+        />
+      )}
+
+      {activeModal === 'dev' && (
+        <DevExportModal
+          username={username}
+          currentStats={buildStatsSnapshot(pet, mood, simSpeed)}
+          onClose={() => setActiveModal('none')}
         />
       )}
 

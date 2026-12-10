@@ -402,14 +402,15 @@ export async function fetchMvpState(voterName: string): Promise<MvpStateResult> 
 
 export async function submitMvpVote(
   voterName: string,
-  answers: Record<MvpQuestionId, CharacterId>
+  answers: Record<MvpQuestionId, CharacterId>,
+  deviceId?: string
 ): Promise<MvpStateResult> {
   const { isMonday } = getClientIsoWeekInfo();
   try {
     const res = await fetch('/.netlify/functions/mvp-vote', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ voterName, answers }),
+      body: JSON.stringify({ voterName, answers, deviceId }),
     });
     const contentType = res.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {

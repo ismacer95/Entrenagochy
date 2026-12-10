@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Bell,
   Gauge,
@@ -21,6 +21,7 @@ interface PauseModalProps {
   onChangeSimSpeed: (speed: SimSpeed) => void;
   onOpenEvolution: () => void;
   onOpenAlerts: () => void;
+  onOpenDevTools: () => void;
   onRestart: () => void;
 }
 
@@ -35,8 +36,43 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onChangeSimSpeed,
   onOpenEvolution,
   onOpenAlerts,
+  onOpenDevTools,
   onRestart,
 }) => {
+  const secretTapCountRef = useRef(0);
+  const secretTapTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        onOpenDevTools();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (secretTapTimerRef.current !== null) {
+        window.clearTimeout(secretTapTimerRef.current);
+      }
+    };
+  }, [onOpenDevTools]);
+
+  const handleSecretTitleTap = () => {
+    secretTapCountRef.current += 1;
+    if (secretTapTimerRef.current !== null) {
+      window.clearTimeout(secretTapTimerRef.current);
+    }
+    if (secretTapCountRef.current >= 5) {
+      secretTapCountRef.current = 0;
+      onOpenDevTools();
+      return;
+    }
+    secretTapTimerRef.current = window.setTimeout(() => {
+      secretTapCountRef.current = 0;
+    }, 2500);
+  };
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#1F242D]/50 p-4"
@@ -51,7 +87,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       >
         <h2
           id="pause-title"
-          className="font-display text-center text-2xl font-bold text-[#1F242D]"
+          onClick={handleSecretTitleTap}
+          className="font-display select-none text-center text-2xl font-bold text-[#1F242D]"
         >
           Menú
         </h2>
