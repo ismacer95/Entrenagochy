@@ -217,7 +217,7 @@ export async function subscribeToDailyPushReminders(): Promise<{
     return {
       ok: false,
       permission: perm,
-      error: 'Falta configurar las claves VAPID en Netlify (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY).',
+      error: 'Falta configurar las claves VAPID en Cloudflare (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY).',
     };
   }
 

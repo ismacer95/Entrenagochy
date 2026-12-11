@@ -3,6 +3,8 @@ build/
 dist/
 coverage/
 .netlify/
+.wrangler/
+.dev.vars
 .DS_Store
 *.log
 .env*
