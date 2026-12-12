@@ -52,6 +52,8 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
   onClose,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const modalBoxRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [lastRewardText, setLastRewardText] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<
     FutsalMatchResultPayload['result'] | null
@@ -105,12 +107,55 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
   }, []);
 
   useEffect(() => {
+    const onFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+
+    const toggleFullscreen = async () => {
+      const el = modalBoxRef.current as
+        | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+        | null;
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      const fsActive = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+
+      if (fsActive) {
+        try {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+        } catch {
+          // ignore
+        }
+        setIsFullscreen(false);
+      } else {
+        setIsFullscreen(true);
+        try {
+          if (el?.requestFullscreen) await el.requestFullscreen();
+          else if (el?.webkitRequestFullscreen) el.webkitRequestFullscreen();
+        } catch {
+          // iOS/WebView fallback: expanded 100dvh layout with hidden header
+        }
+      }
+    };
+
     const onMessage = (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
       const data = ev.data as
         | ({ type?: string } & Partial<FutsalMatchResultPayload>)
         | null;
-      if (!data || data.type !== 'ENTRENAGOCHY_MATCH_RESULT') return;
+      if (!data) return;
+
+      if (data.type === 'ENTRENAGOCHY_TOGGLE_FULLSCREEN') {
+        void toggleFullscreen();
+        return;
+      }
+
+      if (data.type !== 'ENTRENAGOCHY_MATCH_RESULT') return;
 
       const normalizedResult: FutsalMatchResultPayload['result'] =
         data.result === 'win' || data.result === 'loss' ? data.result : 'draw';
@@ -141,9 +186,11 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
 
     window.addEventListener('message', onMessage);
     window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       window.removeEventListener('message', onMessage);
       window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
   }, [onMatchFinished, onClose, teamName]);
 
@@ -158,52 +205,61 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="tactile-panel flex h-[100dvh] w-full max-w-2xl flex-col overflow-hidden rounded-none sm:h-[92dvh] sm:rounded-2xl"
+        ref={modalBoxRef}
+        className={`tactile-panel flex w-full flex-col overflow-hidden ${
+          isFullscreen
+            ? 'h-[100dvh] max-w-none rounded-none border-0'
+            : 'h-[100dvh] max-w-2xl rounded-none sm:h-[92dvh] sm:rounded-2xl'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Bar */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1F242D]/15 bg-[#103B5E] px-3.5 py-2.5 text-white sm:px-4">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/25 bg-[#573E8C]">
-              <Trophy className="h-4 w-4 text-white" />
+        {!isFullscreen && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1F242D]/15 bg-[#103B5E] px-3.5 py-2.5 text-white sm:px-4">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/25 bg-[#573E8C]">
+                <Trophy className="h-4 w-4 text-white" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  id="futsal-match-modal-title"
+                  className="font-display truncate text-sm font-bold sm:text-base"
+                >
+                  Partido Futsal
+                </h2>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h2
-                id="futsal-match-modal-title"
-                className="font-display truncate text-sm font-bold sm:text-base"
+
+            <div className="flex shrink-0 items-center gap-2">
+              {badge && lastRewardText && (
+                <span
+                  className={`font-mono-num hidden items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold sm:inline-flex ${badge.className}`}
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  {badge.label}: {lastRewardText}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20"
+                aria-label="Cerrar Partido Futsal"
               >
-                Partido Futsal
-              </h2>
+                <span className="hidden sm:inline">Salir</span>
+                <X className="h-4 w-4" />
+              </button>
             </div>
           </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {badge && lastRewardText && (
-              <span
-                className={`font-mono-num hidden items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold sm:inline-flex ${badge.className}`}
-              >
-                <Award className="h-3.5 w-3.5" />
-                {badge.label}: {lastRewardText}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20"
-              aria-label="Cerrar Partido Futsal"
-            >
-              <span className="hidden sm:inline">Salir</span>
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Embedded Futsal 40x20 Match */}
         <iframe
           ref={iframeRef}
           src={iframeSrc}
           title="Partido Futsal 40×20"
+          allowFullScreen
+          allow="fullscreen"
           onLoad={() => syncProfileToIframe(playersList)}
           className="h-full w-full flex-1 border-0 bg-[#103B5E]"
         />

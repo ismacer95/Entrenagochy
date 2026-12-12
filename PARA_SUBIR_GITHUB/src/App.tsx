@@ -1658,7 +1658,7 @@ export default function App() {
                       {pet.hunger >= 45 &&
                       pet.fun >= MIN_FUN_THRESHOLD &&
                       pet.anger < 50
-                        ? 'Evolucionando'
+                        ? 'En forma'
                         : isAngryFromMistakeOrPrank
                           ? 'Enfadado'
                           : isLowFun

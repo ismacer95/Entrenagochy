@@ -106,14 +106,6 @@ export function tickPetSimulation(
   const bestStreakSec = Math.max(pet.bestStreakSec, careStreakSec);
   const aliveSec = pet.aliveSec + dtSec;
 
-  // Constant passive evolution XP when energized, entertained and calm
-  let passiveXpRate = 0;
-  if (nextHunger >= 70 && nextFun >= MIN_FUN_THRESHOLD && nextAnger < 30) {
-    passiveXpRate = 2.4;
-  } else if (nextHunger >= 45 && nextAnger < 50) {
-    passiveXpRate = nextFun >= MIN_FUN_THRESHOLD ? 1.15 : 0.6;
-  }
-
   const updatedBase: PetState = {
     ...pet,
     hunger: nextHunger,
@@ -134,10 +126,6 @@ export function tickPetSimulation(
       newStageTier: stage.tier,
       died: true,
     };
-  }
-
-  if (passiveXpRate > 0) {
-    return applyXpAndEvolution(updatedBase, passiveXpRate * scaledDt);
   }
 
   return {

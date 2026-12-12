@@ -933,12 +933,20 @@ btnMute.addEventListener('click', () => {
 });
 
 btnFullscreen.addEventListener('click', () => {
-  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-    if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
-    else if (document.documentElement.webkitRequestFullscreen) document.documentElement.webkitRequestFullscreen();
-  } else {
-    if (document.exitFullscreen) document.exitFullscreen();
-    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'ENTRENAGOCHY_TOGGLE_FULLSCREEN' }, '*');
+    return;
+  }
+  try {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+      else if (document.documentElement.webkitRequestFullscreen) document.documentElement.webkitRequestFullscreen();
+    } else {
+      if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+  } catch {
+    // ignore fullscreen restrictions
   }
 });
 

@@ -160,6 +160,9 @@ body {
 /* HUD SUPERIOR */
 .match-hud {
   flex-shrink: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
   background: var(--paper);
   border-bottom: 2.5px solid var(--ink);
   padding: max(8px, env(safe-area-inset-top)) 10px 8px;
@@ -756,20 +759,68 @@ canvas#gameCanvas {
   line-height: 1.35;
 }
 
-@media (max-width: 480px) {
-  .team-tag {
-    max-width: 52px;
-    font-size: 10px;
-  }
-  .goal-dots {
-    display: none;
+@media (max-width: 560px) {
+  .match-hud {
+    padding: max(6px, env(safe-area-inset-top)) 6px 6px;
+    gap: 4px;
   }
   .hud-left,
   .hud-right {
     min-width: auto;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .hud-icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+  #btn-tactics {
+    min-height: 32px;
+    height: 32px;
+    width: 32px;
+    padding: 0;
+    border-radius: 9px;
+  }
+  #btn-tactics span {
+    display: none;
   }
   .scoreboard-pill {
-    padding: 4px 8px;
-    gap: 6px;
+    padding: 3px 6px;
+    gap: 5px;
+    min-width: 0;
+    flex: 1;
+    justify-content: center;
+  }
+  .team-score-block {
+    gap: 4px;
+    min-width: 0;
+  }
+  .team-tag {
+    max-width: 40px;
+    font-size: 9.5px;
+    gap: 3px;
+  }
+  .team-swatch {
+    width: 8px;
+    height: 8px;
+  }
+  .score-num {
+    font-size: 15px;
+    min-width: 12px;
+  }
+  .timer-box {
+    font-size: 12.5px;
+    min-width: 48px;
+    padding: 2px 6px;
+  }
+  .goal-dots {
+    display: none;
+  }
+}
+
+@media (max-width: 370px) {
+  .team-tag span.name {
+    display: none;
   }
 }
