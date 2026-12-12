@@ -1,0 +1,1466 @@
+import { soundEngine } from './audio.js';
+import {
+  BALL_SKINS,
+  BALL_RAD,
+  drawArrowLine,
+  drawCourt,
+  drawPlayerToken,
+  drawStyledFutsalBall,
+  WORLD_H,
+  WORLD_W
+} from './renderer.js';
+import { LocalMatchEngine } from './localMatch.js';
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const courtFrame = document.getElementById('court-frame');
+
+const PROFILE_KEY = 'entrenagochy_futsal_profile_v2';
+const HISTORY_KEY = 'entrenagochy_futsal_history_v2';
+const LOCAL_COLOR = '#573E8C'; // Morado fijo para el equipo local
+const RIVAL_COLOR = '#DC2626'; // Rojo por defecto para el rival
+const FIXED_DURATION_SEC = 120;
+const FIXED_GOAL_LIMIT = 3;
+const DEFAULT_ROSTER_IDS = [
+  'Nuria',
+  'Valentina',
+  'Alexandra',
+  'Senent',
+  'Vivó',
+  'Nerea',
+  'Andrea',
+  'Aroa',
+  'Sara L',
+  'Liliam',
+  'Anai',
+  'Fora',
+  'Sara C',
+  'Albiuss',
+  'Asensi',
+  'Miguel',
+  'Isma',
+];
+
+function parsePlayersParam(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(',')
+    .map((s) => s.trim().slice(0, 14))
+    .filter((s) => s.length >= 2);
+}
+
+// Optional query params from parent Entrenagochy app
+const params = new URLSearchParams(window.location.search);
+const savedProfile = loadJson(PROFILE_KEY, {});
+const matchHistory = loadJson(HISTORY_KEY, []);
+
+let knownPlayers = mergeUniquePlayers(
+  parsePlayersParam(params.get('players')),
+  DEFAULT_ROSTER_IDS
+);
+
+const initialRival = savedProfile.rivalName || '';
+const profile = {
+  name: (params.get('name') || savedProfile.name || 'Isma').slice(0, 14),
+  color: LOCAL_COLOR,
+  formation: savedProfile.formation || '1-2-1',
+  ballSkin: BALL_SKINS[params.get('ball')] ? params.get('ball') : (BALL_SKINS[savedProfile.ballSkin] ? savedProfile.ballSkin : 'ball_classic'),
+  rivalName: initialRival
+};
+
+function mergeUniquePlayers(...lists) {
+  const seen = new Set();
+  const res = [];
+  for (const l of lists) {
+    if (!Array.isArray(l)) continue;
+    for (const item of l) {
+      const clean = String(item || '').trim().slice(0, 14);
+      if (clean.length < 2) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      res.push(clean);
+    }
+  }
+  return res;
+}
+
+let activeTab = 'ai';
+let aiDifficulty = 'normal';
+let mode = null; // 'ai' | 'online'
+let localEngine = null;
+
+// P2P 1v1 session state (BroadcastChannel local + WebRTC/Netlify signaling)
+let p2pSession = null;
+let myTeam = null;
+let myRoomCode = null;
+let gameState = null;
+let selectedPlayerId = null;
+let drag = { active: false, pointerId: null, st: { x: 0, y: 0 }, cur: { x: 0, y: 0 } };
+let lastProcessedEventSeq = 0;
+let lastOwnerId = null;
+let matchRecorded = false;
+let waitingForRematch = false;
+let goalImpactTimer = 0;
+let postShakeTimer = 0;
+let ballTrail = [];
+
+// DOM refs
+const mainMenu = document.getElementById('main-menu');
+const lobbyScreen = document.getElementById('lobby-screen');
+const tacticsModal = document.getElementById('tactics-modal');
+const summaryModal = document.getElementById('match-summary-modal');
+
+const formationSelect = document.getElementById('player-formation');
+const rivalSelect = document.getElementById('rival-select');
+const rivalCustomWrap = document.getElementById('rival-custom-wrap');
+const rivalCustomInput = document.getElementById('rival-custom');
+const inviteLinkBox = document.getElementById('invite-link-box');
+const inviteLinkInput = document.getElementById('invite-link-input');
+
+const btnTactics = document.getElementById('btn-tactics');
+const btnExitMatch = document.getElementById('btn-exit-match');
+const btnMute = document.getElementById('btn-mute');
+const btnFullscreen = document.getElementById('btn-fullscreen');
+const controlsHint = document.getElementById('controls-hint');
+
+function loadJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveProfile() {
+  profile.color = LOCAL_COLOR;
+  profile.formation = formationSelect.value;
+  if (rivalSelect.value === '__custom__') {
+    profile.rivalName = (rivalCustomInput.value || '').trim().slice(0, 14) || 'RIVAL';
+  } else if (rivalSelect.value) {
+    profile.rivalName = rivalSelect.value.slice(0, 14);
+  }
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+}
+
+function populateRivalOptions() {
+  const myKey = (profile.name || '').trim().toLowerCase();
+  const candidates = knownPlayers.filter((p) => p.toLowerCase() !== myKey);
+  const currentVal = profile.rivalName || candidates[0] || 'RIVAL';
+  const prevChoice = rivalSelect.value;
+
+  rivalSelect.innerHTML = '';
+  candidates.forEach((pName) => {
+    const opt = document.createElement('option');
+    opt.value = pName;
+    opt.textContent = pName;
+    rivalSelect.appendChild(opt);
+  });
+
+  const customOpt = document.createElement('option');
+  customOpt.value = '__custom__';
+  customOpt.textContent = 'Otro contrincante...';
+  rivalSelect.appendChild(customOpt);
+
+  const matchInList = candidates.find(
+    (c) => c.toLowerCase() === currentVal.toLowerCase()
+  );
+  if (prevChoice === '__custom__' || (!matchInList && currentVal && currentVal !== 'RIVAL')) {
+    rivalSelect.value = '__custom__';
+    rivalCustomWrap.classList.remove('hidden');
+    rivalCustomInput.value = currentVal;
+  } else if (matchInList) {
+    rivalSelect.value = matchInList;
+    profile.rivalName = matchInList;
+    rivalCustomWrap.classList.add('hidden');
+  } else if (candidates[0]) {
+    rivalSelect.value = candidates[0];
+    profile.rivalName = candidates[0];
+    rivalCustomWrap.classList.add('hidden');
+  }
+}
+
+function initProfileUI() {
+  formationSelect.value = profile.formation;
+  populateRivalOptions();
+
+  rivalSelect.addEventListener('change', () => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    if (rivalSelect.value === '__custom__') {
+      rivalCustomWrap.classList.remove('hidden');
+      rivalCustomInput.focus();
+    } else {
+      rivalCustomWrap.classList.add('hidden');
+    }
+    saveProfile();
+  });
+
+  rivalCustomInput.addEventListener('input', saveProfile);
+  formationSelect.addEventListener('change', saveProfile);
+
+  // Listen to optional parent postMessage profile sync from Entrenagochy
+  window.addEventListener('message', (ev) => {
+    if (!ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'ENTRENAGOCHY_INIT_PROFILE') {
+      if (ev.data.name) {
+        profile.name = String(ev.data.name).slice(0, 14);
+      }
+      profile.color = LOCAL_COLOR;
+      if (ev.data.ballSkin && BALL_SKINS[ev.data.ballSkin]) {
+        profile.ballSkin = ev.data.ballSkin;
+      }
+      if (Array.isArray(ev.data.players) && ev.data.players.length > 0) {
+        knownPlayers = mergeUniquePlayers(ev.data.players, DEFAULT_ROSTER_IDS);
+      }
+      populateRivalOptions();
+      saveProfile();
+    }
+  });
+}
+
+function renderHistory() {
+  const section = document.getElementById('history-section');
+  const container = document.getElementById('history-list');
+  if (!matchHistory.length) {
+    section.classList.add('hidden');
+    container.innerHTML = '';
+    return;
+  }
+  section.classList.remove('hidden');
+  const recent = matchHistory.slice(-3).reverse();
+  container.innerHTML = recent.map(m => {
+    const badgeBg = m.result === 'VICTORIA' ? '#DCFCE7' : m.result === 'EMPATE' ? '#FEF3C7' : '#FEE2E2';
+    const badgeColor = m.result === 'VICTORIA' ? '#166534' : m.result === 'EMPATE' ? '#92400E' : '#991B1B';
+    return `
+      <div class="history-card">
+        <div style="min-width:0;">
+          <div style="font-weight:800; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.me)} vs ${escapeHtml(m.opp)}</div>
+          <div style="font-size:11px; color:var(--ink-muted);">${escapeHtml(m.modeLabel || 'Partido')} · ${escapeHtml(m.date)}</div>
+        </div>
+        <div style="text-align:right; flex-shrink:0;">
+          <div class="font-mono-num" style="font-size:16px; font-weight:800;">${escapeHtml(m.score)}</div>
+          <span style="display:inline-block; font-size:10px; font-weight:800; padding:2px 7px; border-radius:999px; background:${badgeBg}; color:${badgeColor};">${m.result}</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+}
+
+// Tabs & Menu Controls
+const tabAi = document.getElementById('tab-ai');
+const tabOnline = document.getElementById('tab-online');
+const panelAi = document.getElementById('panel-ai');
+const panelOnline = document.getElementById('panel-online');
+
+function switchTab(tab) {
+  activeTab = tab;
+  tabAi.classList.toggle('active', tab === 'ai');
+  tabOnline.classList.toggle('active', tab === 'online');
+  panelAi.classList.toggle('hidden', tab !== 'ai');
+  panelOnline.classList.toggle('hidden', tab !== 'online');
+}
+
+tabAi.addEventListener('click', () => { soundEngine.unlock(); soundEngine.playUiClick(); switchTab('ai'); });
+tabOnline.addEventListener('click', () => { soundEngine.unlock(); soundEngine.playUiClick(); switchTab('online'); });
+
+document.getElementById('ai-diff-group').querySelectorAll('.choice-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    aiDifficulty = chip.dataset.diff;
+    document.getElementById('ai-diff-group').querySelectorAll('.choice-chip').forEach(c => c.classList.remove('selected'));
+    chip.classList.add('selected');
+  });
+});
+
+// Start AI Match
+document.getElementById('btn-start-ai').addEventListener('click', () => {
+  soundEngine.unlock();
+  soundEngine.playUiClick();
+  saveProfile();
+
+  mode = 'ai';
+  myTeam = 'p1';
+  myRoomCode = null;
+  matchRecorded = false;
+  lastProcessedEventSeq = 0;
+  lastOwnerId = null;
+  selectedPlayerId = null;
+  ballTrail = [];
+
+  mainMenu.classList.add('hidden');
+  lobbyScreen.classList.add('hidden');
+  summaryModal.classList.add('hidden');
+  btnExitMatch.classList.remove('hidden');
+  controlsHint.classList.remove('hidden');
+
+  localEngine = new LocalMatchEngine({
+    name: profile.name,
+    rivalName: profile.rivalName,
+    color: LOCAL_COLOR,
+    rivalColor: RIVAL_COLOR,
+    formation: profile.formation,
+    ballSkin: profile.ballSkin,
+    difficulty: aiDifficulty,
+    durationSec: FIXED_DURATION_SEC,
+    goalLimit: FIXED_GOAL_LIMIT
+  }, (state) => {
+    onStateReceived(state);
+  });
+
+  localEngine.start();
+  resize();
+});
+
+// ---------------------------------------------------------------------------
+// P2P Online 1v1 (BroadcastChannel local + WebRTC + Netlify signaling)
+// ---------------------------------------------------------------------------
+
+function buildInviteUrl(code) {
+  let baseOrigin = window.location.origin;
+  try {
+    if (window.top && window.top.location && window.top.location.origin) {
+      baseOrigin = window.top.location.origin;
+    }
+  } catch {
+    // ignore cross-origin check
+  }
+  return `${baseOrigin}/?matchRoom=${encodeURIComponent(code)}`;
+}
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 4; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+function waitForIceComplete(pc, timeoutMs = 1100) {
+  return new Promise((resolve) => {
+    if (pc.iceGatheringState === 'complete') {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(cleanup, timeoutMs);
+    function onState() {
+      if (pc.iceGatheringState === 'complete') cleanup();
+    }
+    function cleanup() {
+      clearTimeout(timer);
+      pc.removeEventListener('icegatheringstatechange', onState);
+      resolve();
+    }
+    pc.addEventListener('icegatheringstatechange', onState);
+  });
+}
+
+function showMenuError(msg) {
+  const errEl = document.getElementById('menu-error');
+  errEl.textContent = msg;
+  errEl.classList.remove('hidden');
+}
+
+function hideMenuError() {
+  document.getElementById('menu-error').classList.add('hidden');
+}
+
+function buildLobbyStateSnapshot(sess) {
+  return {
+    status: 'waiting',
+    settings: { goalLimit: FIXED_GOAL_LIMIT, durationSec: FIXED_DURATION_SEC },
+    playersConnected: { p1: true, p2: sess.connected },
+    playersReady: { ...sess.ready },
+    teamInfo: {
+      p1: {
+        name: sess.host.name.toUpperCase().slice(0, 14),
+        color: LOCAL_COLOR,
+        formation: sess.host.formation,
+        ballSkin: sess.host.ballSkin
+      },
+      p2: {
+        name: sess.guest ? sess.guest.name.toUpperCase().slice(0, 14) : 'ESPERANDO RIVAL…',
+        color: RIVAL_COLOR,
+        formation: sess.guest ? sess.guest.formation : '1-2-1',
+        ballSkin: sess.host.ballSkin
+      }
+    },
+    players: [],
+    ball: { x: 250, y: 450, vx: 0, vy: 0, lastTeam: 'p2', lastKickerId: null, isShot: false },
+    score: { p1: 0, p2: 0 },
+    stats: {
+      p1: { shots: 0, passes: 0, steals: 0, saves: 0 },
+      p2: { shots: 0, passes: 0, steals: 0, saves: 0 }
+    },
+    ballOwnerId: null,
+    timeRemaining: FIXED_DURATION_SEC,
+    isOut: false,
+    isGoal: false,
+    statusMsg: sess.connected ? 'Pulsa ¡Listo! para empezar' : 'Esperando al rival…'
+  };
+}
+
+function cleanupPeerSession() {
+  if (!p2pSession) return;
+  if (p2pSession.pollTimer) clearInterval(p2pSession.pollTimer);
+  try { p2pSession.bc?.close(); } catch {}
+  try { p2pSession.dc?.close(); } catch {}
+  try { p2pSession.pc?.close(); } catch {}
+  p2pSession = null;
+}
+
+function sendPeerMessage(msg) {
+  if (!p2pSession) return;
+  const serialized = JSON.stringify(msg);
+  if (p2pSession.dc && p2pSession.dc.readyState === 'open') {
+    try {
+      p2pSession.dc.send(serialized);
+      return;
+    } catch {
+      // fall back to BroadcastChannel if available
+    }
+  }
+  if (p2pSession.bc) {
+    try {
+      p2pSession.bc.postMessage(msg);
+    } catch {
+      // ignore closed channel
+    }
+  }
+}
+
+function syncLobbyFromHost() {
+  if (!p2pSession || !p2pSession.isHost) return;
+  const lobbySnap = buildLobbyStateSnapshot(p2pSession);
+  sendPeerMessage({ type: 'state', state: lobbySnap });
+  onStateReceived(lobbySnap);
+
+  if (p2pSession.connected && p2pSession.ready.p1 && p2pSession.ready.p2) {
+    startHostedOnlineMatch();
+  }
+}
+
+function startHostedOnlineMatch() {
+  if (!p2pSession || !p2pSession.isHost) return;
+  if (p2pSession.pollTimer) {
+    clearInterval(p2pSession.pollTimer);
+    p2pSession.pollTimer = null;
+  }
+
+  matchRecorded = false;
+  waitingForRematch = false;
+  lastProcessedEventSeq = 0;
+  selectedPlayerId = null;
+
+  let lastSentAt = 0;
+  let lastSentSeq = 0;
+  let lastSentStatus = '';
+
+  localEngine = new LocalMatchEngine({
+    name: p2pSession.host.name,
+    rivalName: p2pSession.guest?.name || 'RIVAL',
+    rivalFormation: p2pSession.guest?.formation || '1-2-1',
+    color: LOCAL_COLOR,
+    rivalColor: RIVAL_COLOR,
+    formation: p2pSession.host.formation,
+    ballSkin: p2pSession.host.ballSkin,
+    humanOpponent: true,
+    durationSec: FIXED_DURATION_SEC,
+    goalLimit: FIXED_GOAL_LIMIT
+  }, (state) => {
+    const now = performance.now();
+    const important =
+      state.eventSeq > lastSentSeq ||
+      state.status !== lastSentStatus ||
+      state.isGoal ||
+      state.status === 'ended';
+
+    if (important || now - lastSentAt >= 32) {
+      lastSentAt = now;
+      lastSentSeq = state.eventSeq;
+      lastSentStatus = state.status;
+      sendPeerMessage({ type: 'state', state });
+    }
+    onStateReceived(state);
+  });
+
+  localEngine.start();
+  resize();
+}
+
+function handlePeerMessage(msg) {
+  if (!msg || typeof msg !== 'object' || !p2pSession) return;
+
+  if (p2pSession.isHost) {
+    if (msg.type === 'bc_join_req' && msg.guest) {
+      p2pSession.guest = msg.guest;
+      p2pSession.connected = true;
+      p2pSession.ready.p2 = false;
+      sendPeerMessage({ type: 'bc_join_ack', host: p2pSession.host });
+      syncLobbyFromHost();
+    } else if (msg.type === 'hello' && msg.guest) {
+      p2pSession.guest = msg.guest;
+      p2pSession.connected = true;
+      syncLobbyFromHost();
+    } else if (msg.type === 'setReady') {
+      p2pSession.ready.p2 = true;
+      if (localEngine && gameState?.status === 'ended') {
+        const notice = document.getElementById('rematch-notice');
+        notice.textContent = `${p2pSession.guest?.name || 'El rival'} quiere jugar la revancha`;
+        notice.classList.remove('hidden');
+        if (waitingForRematch) {
+          startHostedOnlineMatch();
+        }
+      } else {
+        syncLobbyFromHost();
+      }
+    } else if (msg.type === 'action' && localEngine && msg.action) {
+      localEngine.handleAction(msg.action, 'p2');
+    } else if (msg.type === 'setFormation' && msg.formation) {
+      if (p2pSession.guest) p2pSession.guest.formation = msg.formation;
+      if (localEngine) {
+        localEngine.setFormation(msg.formation, 'p2');
+      }
+    } else if (msg.type === 'leave') {
+      if (localEngine) {
+        localEngine.stop();
+        localEngine = null;
+      }
+      p2pSession.connected = false;
+      p2pSession.guest = null;
+      p2pSession.ready = { p1: false, p2: false };
+      syncLobbyFromHost();
+    }
+  } else {
+    // Guest side
+    if (msg.type === 'bc_join_ack' && msg.host) {
+      p2pSession.host = msg.host;
+      p2pSession.connected = true;
+      p2pSession.bcConnected = true;
+      const lobbySnap = buildLobbyStateSnapshot(p2pSession);
+      onStateReceived(lobbySnap);
+    } else if (msg.type === 'state' && msg.state) {
+      p2pSession.connected = true;
+      if (msg.state.status === 'playing' && waitingForRematch) {
+        waitingForRematch = false;
+      }
+      onStateReceived(msg.state);
+    } else if (msg.type === 'leave') {
+      alert('El anfitrión salió de la sala.');
+      exitToMenu();
+    }
+  }
+}
+
+function attachDataChannel(dc) {
+  if (!p2pSession) return;
+  p2pSession.dc = dc;
+  dc.onopen = () => {
+    if (!p2pSession) return;
+    p2pSession.connected = true;
+    if (p2pSession.isHost) {
+      syncLobbyFromHost();
+    } else {
+      sendPeerMessage({ type: 'hello', guest: p2pSession.guest });
+    }
+  };
+  dc.onmessage = (ev) => {
+    try {
+      const parsed = JSON.parse(ev.data);
+      handlePeerMessage(parsed);
+    } catch {
+      // ignore malformed messages
+    }
+  };
+}
+
+async function createInviteRoom() {
+  cleanupPeerSession();
+  saveProfile();
+  hideMenuError();
+
+  const code = generateRoomCode();
+  const hostInfo = {
+    name: profile.name,
+    formation: profile.formation,
+    ballSkin: profile.ballSkin
+  };
+
+  mode = 'online';
+  myTeam = 'p1';
+  myRoomCode = code;
+  matchRecorded = false;
+  waitingForRematch = false;
+  lastProcessedEventSeq = 0;
+  lastOwnerId = null;
+  selectedPlayerId = null;
+  ballTrail = [];
+
+  const bc = typeof BroadcastChannel === 'function'
+    ? new BroadcastChannel(`entrenagochy_match_${code}`)
+    : null;
+
+  p2pSession = {
+    code,
+    isHost: true,
+    connected: false,
+    ready: { p1: false, p2: false },
+    host: hostInfo,
+    guest: null,
+    bc,
+    pc: null,
+    dc: null,
+    pollTimer: null
+  };
+
+  if (bc) {
+    bc.onmessage = (ev) => handlePeerMessage(ev.data);
+  }
+
+  const inviteUrl = buildInviteUrl(code);
+  inviteLinkBox.classList.remove('hidden');
+  inviteLinkInput.value = inviteUrl;
+  try {
+    await navigator.clipboard.writeText(inviteUrl);
+    document.getElementById('copy-feedback').textContent = '¡Enlace copiado! Compártelo para jugar';
+  } catch {
+    document.getElementById('copy-feedback').textContent = 'Copia el enlace y envíaselo a tu rival';
+  }
+
+  mainMenu.classList.add('hidden');
+  summaryModal.classList.add('hidden');
+  lobbyScreen.classList.remove('hidden');
+  btnExitMatch.classList.remove('hidden');
+  onStateReceived(buildLobbyStateSnapshot(p2pSession));
+
+  // Also publish WebRTC offer to Netlify Blobs signaling (for cross-device play)
+  try {
+    const pc = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    });
+    p2pSession.pc = pc;
+    const dc = pc.createDataChannel('futsal', { ordered: true });
+    attachDataChannel(dc);
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIceComplete(pc, 1100);
+
+    const res = await fetch('/.netlify/functions/match-signal', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'create',
+        code,
+        host: { ...hostInfo, sdp: pc.localDescription }
+      })
+    });
+
+    if (res.ok && p2pSession && p2pSession.code === code) {
+      p2pSession.pollTimer = setInterval(async () => {
+        if (!p2pSession || !p2pSession.pc || p2pSession.dc?.readyState === 'open') return;
+        try {
+          const pollRes = await fetch(`/.netlify/functions/match-signal?code=${encodeURIComponent(code)}`, {
+            cache: 'no-store'
+          });
+          if (!pollRes.ok) return;
+          const data = await pollRes.json();
+          if (data?.room?.guest?.sdp && p2pSession?.pc && !p2pSession.pc.currentRemoteDescription) {
+            p2pSession.guest = data.room.guest;
+            p2pSession.connected = true;
+            await p2pSession.pc.setRemoteDescription(new RTCSessionDescription(data.room.guest.sdp));
+            syncLobbyFromHost();
+          }
+        } catch {
+          // ignore transient poll errors
+        }
+      }, 900);
+    }
+  } catch {
+    // WebRTC / Netlify offline fallback still works via BroadcastChannel locally
+  }
+}
+
+async function joinOnlineRoomByCode(rawCode) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return;
+
+  cleanupPeerSession();
+  saveProfile();
+  hideMenuError();
+
+  const guestInfo = {
+    name: profile.name,
+    formation: profile.formation,
+    ballSkin: profile.ballSkin
+  };
+
+  mode = 'online';
+  myTeam = 'p2';
+  myRoomCode = code;
+  matchRecorded = false;
+  waitingForRematch = false;
+  lastProcessedEventSeq = 0;
+  lastOwnerId = null;
+  selectedPlayerId = null;
+  ballTrail = [];
+
+  const bc = typeof BroadcastChannel === 'function'
+    ? new BroadcastChannel(`entrenagochy_match_${code}`)
+    : null;
+
+  p2pSession = {
+    code,
+    isHost: false,
+    connected: false,
+    bcConnected: false,
+    ready: { p1: false, p2: false },
+    host: { name: 'ANFITRIÓN', formation: '1-2-1', ballSkin: profile.ballSkin },
+    guest: guestInfo,
+    bc,
+    pc: null,
+    dc: null,
+    pollTimer: null
+  };
+
+  if (bc) {
+    bc.onmessage = (ev) => handlePeerMessage(ev.data);
+  }
+
+  inviteLinkBox.classList.add('hidden');
+  mainMenu.classList.add('hidden');
+  summaryModal.classList.add('hidden');
+  lobbyScreen.classList.remove('hidden');
+  btnExitMatch.classList.remove('hidden');
+  onStateReceived(buildLobbyStateSnapshot(p2pSession));
+
+  // 1) Try immediate same-browser BroadcastChannel handshake
+  if (bc) {
+    bc.postMessage({ type: 'bc_join_req', guest: guestInfo });
+  }
+
+  // 2) Try Netlify WebRTC signaling if room is on another device
+  try {
+    const res = await fetch(`/.netlify/functions/match-signal?code=${encodeURIComponent(code)}`, {
+      cache: 'no-store'
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json') && !p2pSession?.bcConnected) {
+      const data = await res.json();
+      if (data?.ok && data.room?.host?.sdp && p2pSession) {
+        p2pSession.host = data.room.host;
+        const pc = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+        });
+        p2pSession.pc = pc;
+        pc.ondatachannel = (ev) => attachDataChannel(ev.channel);
+
+        await pc.setRemoteDescription(new RTCSessionDescription(data.room.host.sdp));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await waitForIceComplete(pc, 1100);
+
+        await fetch('/.netlify/functions/match-signal', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'join',
+            code,
+            guest: { ...guestInfo, sdp: pc.localDescription }
+          })
+        });
+      }
+    }
+  } catch {
+    // In local offline preview without Netlify Functions, BroadcastChannel handles connection
+  }
+}
+
+document.getElementById('btn-create-link').addEventListener('click', () => {
+  soundEngine.unlock();
+  soundEngine.playUiClick();
+  void createInviteRoom();
+});
+
+document.getElementById('btn-copy-link').addEventListener('click', async () => {
+  const url = inviteLinkInput.value;
+  if (!url) return;
+  soundEngine.playUiClick();
+  try {
+    await navigator.clipboard.writeText(url);
+    document.getElementById('copy-feedback').textContent = '¡Enlace copiado! Compártelo con tu rival';
+  } catch {
+    inviteLinkInput.select();
+    document.getElementById('copy-feedback').textContent = 'Selecciona y copia el enlace arriba';
+  }
+});
+
+document.getElementById('btn-ready').addEventListener('click', () => {
+  soundEngine.unlock();
+  soundEngine.playUiClick();
+  if (!p2pSession) return;
+  if (p2pSession.isHost) {
+    p2pSession.ready.p1 = true;
+    syncLobbyFromHost();
+  } else {
+    p2pSession.ready.p2 = true;
+    sendPeerMessage({ type: 'setReady' });
+    if (gameState) {
+      onStateReceived({
+        ...gameState,
+        playersReady: { ...(gameState.playersReady || {}), p2: true }
+      });
+    }
+  }
+});
+
+function exitToMenu() {
+  soundEngine.playUiClick();
+  if (localEngine) {
+    localEngine.stop();
+    localEngine = null;
+  }
+  if (p2pSession) {
+    sendPeerMessage({ type: 'leave' });
+    cleanupPeerSession();
+  }
+  mode = null;
+  myTeam = null;
+  myRoomCode = null;
+  gameState = null;
+  selectedPlayerId = null;
+  matchRecorded = false;
+  waitingForRematch = false;
+  drag.active = false;
+  ballTrail = [];
+
+  lobbyScreen.classList.add('hidden');
+  tacticsModal.classList.add('hidden');
+  summaryModal.classList.add('hidden');
+  btnExitMatch.classList.add('hidden');
+  controlsHint.classList.add('hidden');
+  document.getElementById('status-msg').classList.add('hidden');
+  btnTactics.disabled = true;
+  mainMenu.classList.remove('hidden');
+}
+
+document.getElementById('btn-leave').addEventListener('click', exitToMenu);
+btnExitMatch.addEventListener('click', exitToMenu);
+document.getElementById('btn-summary-menu').addEventListener('click', exitToMenu);
+
+document.getElementById('btn-rematch').addEventListener('click', () => {
+  soundEngine.unlock();
+  soundEngine.playUiClick();
+  lastProcessedEventSeq = 0;
+  selectedPlayerId = null;
+  summaryModal.classList.add('hidden');
+  document.getElementById('rematch-notice').classList.add('hidden');
+
+  if (mode === 'ai' && localEngine) {
+    matchRecorded = false;
+    waitingForRematch = false;
+    localEngine.rematch();
+  } else if (mode === 'online' && p2pSession) {
+    waitingForRematch = true;
+    if (p2pSession.isHost) {
+      p2pSession.ready.p1 = true;
+      lobbyScreen.classList.remove('hidden');
+      if (p2pSession.ready.p2) {
+        startHostedOnlineMatch();
+      } else {
+        onStateReceived(buildLobbyStateSnapshot(p2pSession));
+      }
+    } else {
+      p2pSession.ready.p2 = true;
+      lobbyScreen.classList.remove('hidden');
+      sendPeerMessage({ type: 'setReady' });
+    }
+  }
+});
+
+// Tactics modal
+btnTactics.addEventListener('click', () => {
+  if (!gameState || !myTeam) return;
+  soundEngine.unlock();
+  soundEngine.playUiClick();
+  const currentForm = gameState.teamInfo[myTeam].formation || '1-2-1';
+  document.getElementById('tactics-choice-group').querySelectorAll('.choice-chip').forEach(c => {
+    c.classList.toggle('selected', c.dataset.form === currentForm);
+  });
+  tacticsModal.classList.remove('hidden');
+});
+
+document.getElementById('btn-close-tactics').addEventListener('click', () => {
+  soundEngine.playUiClick();
+  tacticsModal.classList.add('hidden');
+});
+
+document.getElementById('tactics-choice-group').querySelectorAll('.choice-chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    soundEngine.playUiClick();
+    const form = chip.dataset.form;
+    profile.formation = form;
+    formationSelect.value = form;
+    saveProfile();
+
+    if (mode === 'ai' && localEngine) {
+      localEngine.setFormation(form, 'p1');
+    } else if (mode === 'online' && p2pSession) {
+      if (p2pSession.isHost && localEngine) {
+        p2pSession.host.formation = form;
+        localEngine.setFormation(form, 'p1');
+      } else {
+        sendPeerMessage({ type: 'setFormation', formation: form });
+      }
+    }
+    tacticsModal.classList.add('hidden');
+  });
+});
+
+// Audio & Fullscreen buttons
+btnMute.addEventListener('click', () => {
+  const nextMuted = !soundEngine.isMuted();
+  soundEngine.setMuted(nextMuted);
+  document.getElementById('icon-sound-on').classList.toggle('hidden', nextMuted);
+  document.getElementById('icon-sound-off').classList.toggle('hidden', !nextMuted);
+});
+
+btnFullscreen.addEventListener('click', () => {
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+    else if (document.documentElement.webkitRequestFullscreen) document.documentElement.webkitRequestFullscreen();
+  } else {
+    if (document.exitFullscreen) document.exitFullscreen();
+    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+  }
+});
+
+// State updates
+function onStateReceived(state) {
+  gameState = state;
+
+  // Auto-select my player when my team gains possession
+  if (state.ballOwnerId !== null && state.ballOwnerId !== lastOwnerId) {
+    const newOwner = state.players.find(p => p.id === state.ballOwnerId);
+    if (newOwner && newOwner.team === myTeam && !drag.active) {
+      selectedPlayerId = newOwner.id;
+    }
+  }
+  lastOwnerId = state.ballOwnerId;
+
+  // Process authoritative sound/visual events once
+  if (state.lastEvent && state.lastEvent.seq > lastProcessedEventSeq) {
+    lastProcessedEventSeq = state.lastEvent.seq;
+    handleGameEvent(state.lastEvent, state);
+  }
+
+  // Lobby state for online mode
+  if (mode === 'online') {
+    const oppTeam = myTeam === 'p1' ? 'p2' : 'p1';
+    if (state.status === 'waiting' || (state.status === 'ended' && waitingForRematch)) {
+      lobbyScreen.classList.remove('hidden');
+      summaryModal.classList.add('hidden');
+      controlsHint.classList.add('hidden');
+
+      const bothIn = state.playersConnected?.p1 && state.playersConnected?.p2;
+      document.getElementById('lobby-title').textContent = state.status === 'ended'
+        ? 'Revancha · Esperando confirmación'
+        : (state.statusMsg || (bothIn ? 'Pulsa ¡Listo! para empezar' : 'Esperando al rival…'));
+
+      const t1 = state.teamInfo.p1;
+      const t2 = state.teamInfo.p2;
+      document.getElementById('lobby-p1-swatch').style.background = t1.color;
+      document.getElementById('lobby-p1-name').textContent = t1.name;
+      const p1St = document.getElementById('lobby-p1-status');
+      p1St.textContent = state.playersReady.p1 ? 'Listo' : 'Esperando';
+      p1St.className = 'status-pill ' + (state.playersReady.p1 ? 'ok' : 'wait');
+
+      document.getElementById('lobby-p2-swatch').style.background = t2.color;
+      document.getElementById('lobby-p2-name').textContent = state.playersConnected?.p2 ? t2.name : 'Esperando rival…';
+      const p2St = document.getElementById('lobby-p2-status');
+      p2St.textContent = !state.playersConnected?.p2 ? 'Vacío' : (state.playersReady.p2 ? 'Listo' : 'Esperando');
+      p2St.className = 'status-pill ' + (state.playersReady.p2 ? 'ok' : 'wait');
+
+      const btnReady = document.getElementById('btn-ready');
+      btnReady.disabled = !bothIn || Boolean(state.playersReady[myTeam]);
+      btnReady.textContent = state.playersReady[myTeam] ? 'Esperando rival…' : '¡Listo!';
+    } else if (state.status === 'playing') {
+      matchRecorded = false;
+      waitingForRematch = false;
+      lobbyScreen.classList.add('hidden');
+      summaryModal.classList.add('hidden');
+      controlsHint.classList.remove('hidden');
+    } else if (state.status === 'ended' && !waitingForRematch) {
+      const notice = document.getElementById('rematch-notice');
+      if (state.playersReady?.[oppTeam]) {
+        notice.textContent = `${state.teamInfo[oppTeam].name} quiere jugar la revancha`;
+        notice.classList.remove('hidden');
+      } else {
+        notice.classList.add('hidden');
+      }
+    }
+  }
+
+  // End of match
+  if (state.status === 'ended' && !matchRecorded && myTeam) {
+    matchRecorded = true;
+    recordAndShowSummary(state);
+  }
+
+  updateHUD(state);
+}
+
+function handleGameEvent(ev, state) {
+  if (ev.type === 'whistle_short') soundEngine.playWhistleShort();
+  else if (ev.type === 'kick') soundEngine.playKick(false);
+  else if (ev.type === 'shoot_hard') soundEngine.playKick(true);
+  else if (ev.type === 'steal') soundEngine.playSteal();
+  else if (ev.type === 'post') {
+    soundEngine.playPost();
+    postShakeTimer = 10;
+  } else if (ev.type === 'whistle_goal') {
+    soundEngine.playGoal();
+    goalImpactTimer = 26;
+    triggerGoalOverlay(state, ev.team);
+  } else if (ev.type === 'whistle_end') {
+    soundEngine.playMatchEnd();
+  }
+}
+
+function triggerGoalOverlay(state, scoringTeam) {
+  const container = document.getElementById('goal-anim-container');
+  const scorerName = scoringTeam && state.teamInfo[scoringTeam] ? state.teamInfo[scoringTeam].name : '';
+  container.innerHTML = `
+    <div class="goal-anim-wrapper">
+      <div class="goal-banner">
+        <div class="goal-text">¡GOOOL!</div>
+        ${scorerName ? `<div class="goal-sub">${escapeHtml(scorerName)}</div>` : ''}
+      </div>
+    </div>
+  `;
+  container.style.display = 'flex';
+  setTimeout(() => { container.style.display = 'none'; }, 2300);
+
+  if (typeof window.confetti === 'function') {
+    const end = Date.now() + 1800;
+    const colors = [state.teamInfo.p1.color, state.teamInfo.p2.color, '#FACC15', '#FFFFFF'];
+    (function frame() {
+      window.confetti({ particleCount: 4, angle: 60, spread: 55, origin: { x: 0, y: 0.78 }, colors, zIndex: 100 });
+      window.confetti({ particleCount: 4, angle: 120, spread: 55, origin: { x: 1, y: 0.78 }, colors, zIndex: 100 });
+      if (Date.now() < end) requestAnimationFrame(frame);
+    })();
+  }
+}
+
+function recordAndShowSummary(state) {
+  const oppTeam = myTeam === 'p1' ? 'p2' : 'p1';
+  const myScoreVal = state.score[myTeam];
+  const oppScoreVal = state.score[oppTeam];
+
+  let resTxt = 'EMPATE';
+  let resultCode = 'draw';
+  if (myScoreVal > oppScoreVal) { resTxt = 'VICTORIA'; resultCode = 'win'; }
+  else if (myScoreVal < oppScoreVal) { resTxt = 'DERROTA'; resultCode = 'loss'; }
+
+  const d = new Date();
+  const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+  matchHistory.push({
+    date: timeStr,
+    modeLabel: mode === 'ai' ? 'vs IA' : 'Online 1v1',
+    me: state.teamInfo[myTeam].name,
+    opp: state.teamInfo[oppTeam].name,
+    score: `${myScoreVal} - ${oppScoreVal}`,
+    result: resTxt
+  });
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(matchHistory.slice(-20)));
+  renderHistory();
+
+  // Notify parent Entrenagochy app if embedded
+  const payload = {
+    type: 'ENTRENAGOCHY_MATCH_RESULT',
+    mode,
+    result: resultCode,
+    myScore: myScoreVal,
+    oppScore: oppScoreVal,
+    myName: state.teamInfo[myTeam].name,
+    oppName: state.teamInfo[oppTeam].name,
+    stats: state.stats
+  };
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(payload, '*');
+    }
+    if (typeof window.onEntrenagochyMatchEnd === 'function') {
+      window.onEntrenagochyMatchEnd(payload);
+    }
+  } catch {
+    // ignore cross-origin check errors
+  }
+
+  // Populate summary modal
+  const titleEl = document.getElementById('summary-title');
+  const subEl = document.getElementById('summary-subtitle');
+  if (resultCode === 'win') {
+    titleEl.textContent = '¡VICTORIA EN EL 40×20!';
+    subEl.textContent = 'Gran trabajo táctico en pista';
+  } else if (resultCode === 'loss') {
+    titleEl.textContent = 'DERROTA AJUSTADA';
+    subEl.textContent = 'Ajusta la pizarra e inténtalo de nuevo';
+  } else {
+    titleEl.textContent = '¡TABLAS EN EL MARCADOR!';
+    subEl.textContent = 'Partido muy disputado';
+  }
+
+  document.getElementById('sum-p1-name').textContent = state.teamInfo[myTeam].name;
+  document.getElementById('sum-p1-score').textContent = myScoreVal;
+  document.getElementById('sum-p2-name').textContent = state.teamInfo[oppTeam].name;
+  document.getElementById('sum-p2-score').textContent = oppScoreVal;
+
+  const myStats = state.stats?.[myTeam] || { shots: 0, passes: 0, steals: 0, saves: 0 };
+  const oppStats = state.stats?.[oppTeam] || { shots: 0, passes: 0, steals: 0, saves: 0 };
+
+  document.getElementById('summary-stats').innerHTML = `
+    <div class="stats-val-l">${myStats.shots}</div><div class="stats-label">Tiros</div><div class="stats-val-r">${oppStats.shots}</div>
+    <div class="stats-val-l">${myStats.passes}</div><div class="stats-label">Pases</div><div class="stats-val-r">${oppStats.passes}</div>
+    <div class="stats-val-l">${myStats.steals}</div><div class="stats-label">Robos</div><div class="stats-val-r">${oppStats.steals}</div>
+    <div class="stats-val-l">${myStats.saves}</div><div class="stats-label">Paradas</div><div class="stats-val-r">${oppStats.saves}</div>
+  `;
+
+  document.getElementById('btn-rematch').textContent = mode === 'online' ? 'Pedir revancha' : 'Jugar revancha';
+  controlsHint.classList.add('hidden');
+  lobbyScreen.classList.add('hidden');
+  summaryModal.classList.remove('hidden');
+}
+
+function updateHUD(state) {
+  if (!state) return;
+
+  const leftTeam = myTeam || 'p1';
+  const rightTeam = leftTeam === 'p1' ? 'p2' : 'p1';
+  const goalLimit = state.settings?.goalLimit || 3;
+
+  document.getElementById('hud-p1-swatch').style.background = state.teamInfo[leftTeam].color;
+  document.getElementById('hud-p1-name').textContent = state.teamInfo[leftTeam].name;
+  document.getElementById('hud-p1-score').textContent = state.score[leftTeam];
+
+  document.getElementById('hud-p2-swatch').style.background = state.teamInfo[rightTeam].color;
+  document.getElementById('hud-p2-name').textContent = state.teamInfo[rightTeam].name;
+  document.getElementById('hud-p2-score').textContent = state.score[rightTeam];
+
+  const m = Math.floor(state.timeRemaining / 60);
+  const s = Math.floor(state.timeRemaining % 60);
+  document.getElementById('timer').textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+
+  renderDots('dots1', state.score[leftTeam], goalLimit, state.teamInfo[leftTeam].color);
+  renderDots('dots2', state.score[rightTeam], goalLimit, state.teamInfo[rightTeam].color);
+
+  btnTactics.disabled = state.status !== 'playing';
+
+  const statusEl = document.getElementById('status-msg');
+  if (state.status === 'playing' && state.statusMsg && !state.isGoal) {
+    statusEl.textContent = state.statusMsg;
+    statusEl.classList.remove('hidden');
+  } else {
+    statusEl.classList.add('hidden');
+  }
+}
+
+function renderDots(containerId, score, limit, color) {
+  const el = document.getElementById(containerId);
+  if (el.children.length !== limit) {
+    el.innerHTML = Array.from({ length: limit }, () => '<div class="dot"></div>').join('');
+  }
+  for (let i = 0; i < limit; i++) {
+    const dot = el.children[i];
+    if (i < score) {
+      dot.classList.add('active');
+      dot.style.background = color;
+    } else {
+      dot.classList.remove('active');
+      dot.style.background = '';
+    }
+  }
+}
+
+// Coordinate mirror when playing as p2 online (so your team ALWAYS attacks UP ↑!)
+function rx(x) { return myTeam === 'p2' ? WORLD_W - x : x; }
+function ry(y) { return myTeam === 'p2' ? WORLD_H - y : y; }
+
+function getCanvasPoint(e) {
+  const rect = canvas.getBoundingClientRect();
+  const x = ((e.clientX - rect.left) / rect.width) * WORLD_W;
+  const y = ((e.clientY - rect.top) / rect.height) * WORLD_H;
+  return { x: rx(x), y: ry(y) };
+}
+
+function emitAction(action) {
+  if (mode === 'ai' && localEngine) {
+    localEngine.handleAction(action, 'p1');
+  } else if (mode === 'online' && p2pSession) {
+    if (p2pSession.isHost && localEngine) {
+      localEngine.handleAction(action, 'p1');
+    } else {
+      sendPeerMessage({ type: 'action', action });
+    }
+  }
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!gameState || !myTeam || gameState.status !== 'playing' || gameState.isGoal) return;
+  soundEngine.unlock();
+
+  const pos = getCanvasPoint(e);
+  // Find closest player from my team within generous touch radius
+  let hitPlayer = null;
+  let minD = 42;
+  for (const p of gameState.players) {
+    if (p.team !== myTeam) continue;
+    const d = Math.hypot(p.x - pos.x, p.y - pos.y);
+    if (d < minD) {
+      minD = d;
+      hitPlayer = p;
+    }
+  }
+
+  if (hitPlayer) {
+    selectedPlayerId = hitPlayer.id;
+    drag = { active: true, pointerId: e.pointerId, st: pos, cur: pos };
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+    }
+  } else if (selectedPlayerId !== null) {
+    if (gameState.isOut && gameState.ballOwnerId === selectedPlayerId) return;
+    emitAction({ type: 'move', playerId: selectedPlayerId, target: pos });
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (drag.active && e.pointerId === drag.pointerId) {
+    drag.cur = getCanvasPoint(e);
+  }
+});
+
+function endDrag(e) {
+  if (!drag.active || e.pointerId !== drag.pointerId) return;
+  if (gameState && selectedPlayerId !== null && gameState.status === 'playing' && !gameState.isGoal) {
+    const dx = drag.cur.x - drag.st.x;
+    const dy = drag.cur.y - drag.st.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > 20) {
+      if (gameState.ballOwnerId === selectedPlayerId) {
+        if (!(gameState.isOut && gameState.turnToKick !== myTeam)) {
+          // Power scales smoothly with drag length (20px -> min 3.6, 150px -> max 10.6)
+          const ratio = Math.min(1, (dist - 20) / 130);
+          const speed = 3.6 + ratio * (10.6 - 3.6);
+          const angle = Math.atan2(dy, dx);
+          emitAction({
+            type: 'shoot',
+            playerId: selectedPlayerId,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed
+          });
+        }
+      } else {
+        const selected = gameState.players.find(p => p.id === selectedPlayerId);
+        if (selected && !(gameState.isOut && gameState.ballOwnerId === selected.id)) {
+          emitAction({
+            type: 'move',
+            playerId: selectedPlayerId,
+            target: { x: selected.x + dx, y: selected.y + dy }
+          });
+        }
+      }
+    }
+  }
+  drag.active = false;
+  drag.pointerId = null;
+}
+
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('pointercancel', endDrag);
+
+// Render loop
+function render(now) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, WORLD_W, WORLD_H);
+
+  ctx.save();
+  if (goalImpactTimer > 0) {
+    const intensity = goalImpactTimer / 26;
+    const sx = (Math.random() - 0.5) * 14 * intensity;
+    const sy = (Math.random() - 0.5) * 14 * intensity;
+    ctx.translate(WORLD_W / 2 + sx, WORLD_H / 2 + sy);
+    ctx.scale(1 + 0.04 * intensity, 1 + 0.04 * intensity);
+    ctx.translate(-WORLD_W / 2, -WORLD_H / 2);
+    goalImpactTimer--;
+  } else if (postShakeTimer > 0) {
+    const sx = (Math.random() - 0.5) * 7;
+    const sy = (Math.random() - 0.5) * 7;
+    ctx.translate(sx, sy);
+    postShakeTimer--;
+  }
+
+  drawCourt(ctx);
+
+  if (gameState) {
+    const pulsePhase = now / 1000;
+
+    // Draw waypoints for my moving players
+    for (const p of gameState.players) {
+      if (p.team === myTeam && p.target) {
+        const tx = rx(p.target.x);
+        const ty = ry(p.target.y);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(rx(p.x), ry(p.y));
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(tx, ty, 4, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Draw drag aim / move arrow
+    if (drag.active && selectedPlayerId !== null) {
+      const sel = gameState.players.find(p => p.id === selectedPlayerId);
+      if (sel) {
+        const isBallHolder = gameState.ballOwnerId === sel.id;
+        const dx = drag.cur.x - drag.st.x;
+        const dy = drag.cur.y - drag.st.y;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist > 14) {
+          const sx = rx(isBallHolder ? gameState.ball.x : sel.x);
+          const sy = ry(isBallHolder ? gameState.ball.y : sel.y);
+          const ex = rx((isBallHolder ? gameState.ball.x : sel.x) + dx);
+          const ey = ry((isBallHolder ? gameState.ball.y : sel.y) + dy);
+
+          if (isBallHolder) {
+            const ratio = Math.min(1, Math.max(0, (dist - 20) / 130));
+            const arrowColor = ratio > 0.68 ? '#E85D3F' : '#FACC15';
+            drawArrowLine(ctx, sx, sy, ex, ey, { color: arrowColor, dashed: false, lineWidth: 4, headSize: 13 });
+
+            const pct = Math.round(ratio * 100);
+            ctx.save();
+            ctx.fillStyle = '#1F242D';
+            ctx.fillRect(ex - 20, ey - 24, 40, 17);
+            ctx.strokeStyle = arrowColor;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(ex - 20, ey - 24, 40, 17);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '800 10px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`${pct}%`, ex, ey - 15.5);
+            ctx.restore();
+          } else {
+            drawArrowLine(ctx, sx, sy, ex, ey, { color: 'rgba(255, 255, 255, 0.88)', dashed: true, lineWidth: 3, headSize: 11 });
+          }
+        }
+      }
+    }
+
+    // Draw players
+    for (const p of gameState.players) {
+      drawPlayerToken(ctx, p, rx(p.x), ry(p.y), {
+        isOwner: gameState.ballOwnerId === p.id,
+        isSelected: selectedPlayerId === p.id,
+        isMyTeam: p.team === myTeam,
+        pulsePhase
+      });
+
+      if (gameState.isOut && gameState.ballOwnerId === p.id) {
+        const px = rx(p.x);
+        const py = ry(p.y);
+        const secs = Math.max(1, Math.ceil(gameState.kickTimeRemaining));
+        ctx.save();
+        ctx.fillStyle = secs <= 2 ? '#EF4444' : '#FDE047';
+        ctx.strokeStyle = '#1F242D';
+        ctx.lineWidth = 3;
+        ctx.font = '800 17px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.strokeText(`${secs}s`, px, py - 34);
+        ctx.fillText(`${secs}s`, px, py - 34);
+        ctx.restore();
+      }
+    }
+
+    // Ball motion trail
+    const bx = rx(gameState.ball.x);
+    const by = ry(gameState.ball.y);
+    const speed = Math.hypot(gameState.ball.vx || 0, gameState.ball.vy || 0);
+    if (gameState.ballOwnerId === null && speed > 4.5) {
+      ballTrail.push({ x: bx, y: by });
+      if (ballTrail.length > 7) ballTrail.shift();
+    } else if (ballTrail.length > 0) {
+      ballTrail.shift();
+    }
+
+    for (let i = 0; i < ballTrail.length; i++) {
+      const pt = ballTrail[i];
+      const alpha = ((i + 1) / ballTrail.length) * 0.25;
+      ctx.fillStyle = `rgba(250, 204, 21, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, BALL_RAD * ((i + 1) / ballTrail.length), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Draw futsal ball
+    const activeBallSkin = gameState.teamInfo?.[myTeam || 'p1']?.ballSkin || profile.ballSkin || 'ball_classic';
+    drawStyledFutsalBall(ctx, bx, by, BALL_RAD, activeBallSkin, gameState.isOut);
+
+    if (goalImpactTimer > 16) {
+      const flashAlpha = ((goalImpactTimer - 16) / 10) * 0.35;
+      ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
+  }
+
+  ctx.restore();
+  requestAnimationFrame(render);
+}
+
+function resize() {
+  const container = document.querySelector('.view-container');
+  const rect = container.getBoundingClientRect();
+  const availW = Math.max(120, rect.width - 20);
+  const availH = Math.max(200, rect.height - 20);
+  const scale = Math.min(availW / WORLD_W, availH / WORLD_H);
+  const w = Math.floor(WORLD_W * scale);
+  const h = Math.floor(WORLD_H * scale);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = WORLD_W * dpr;
+  canvas.height = WORLD_H * dpr;
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  courtFrame.style.width = `${w + 5}px`;
+  courtFrame.style.height = `${h + 5}px`;
+}
+
+window.addEventListener('resize', resize);
+initProfileUI();
+renderHistory();
+resize();
+requestAnimationFrame(render);
+
+const initialRoomParam = params.get('room');
+if (initialRoomParam) {
+  void joinOnlineRoomByCode(initialRoomParam);
+}

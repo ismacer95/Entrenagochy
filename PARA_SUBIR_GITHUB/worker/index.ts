@@ -1,5 +1,6 @@
 import { handleDevExport, handleDevTelemetry } from './dev';
 import { Env, jsonResponse } from './env';
+import { handleMatchSignal, handlePlayersList } from './match';
 import { handleMvpState, handleMvpVote } from './mvp';
 import {
   handlePushConfig,
@@ -48,6 +49,10 @@ export default {
           return handleDevExport(request, env);
         case 'player-save':
           return handlePlayerSave(request, env.DB);
+        case 'players-list':
+          return handlePlayersList(env.DB);
+        case 'match-signal':
+          return handleMatchSignal(request, env.DB);
         default:
           return jsonResponse({ error: 'Endpoint not found' }, 404);
       }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { soundEngine } from '../game/audio';
 import {
   drawCoachFrontCosmetics,
@@ -22,8 +22,17 @@ import {
   SpriteSet,
 } from '../game/types';
 
-function getCoachSpriteSize(w: number, h: number): number {
+function getCoachSpriteSize(w: number, h: number, juggling = false): number {
+  if (juggling) {
+    return Math.min(184, Math.max(114, Math.min(w * 0.3, h * 0.21)));
+  }
   return Math.min(264, Math.max(178, Math.min(w * 0.46, h * 0.33)));
+}
+
+export interface JuggleHudState {
+  active: boolean;
+  score: number;
+  level: number;
 }
 
 interface GymCanvasProps {
@@ -39,11 +48,18 @@ interface GymCanvasProps {
   phase: GamePhase;
   command: CanvasCommand | null;
   suspended?: boolean;
-  onHeadJuggleFinished: (headers: number) => {
+  triggerJuggleSeq?: number;
+  exitJuggleSeq?: number;
+  onJuggleStateChange?: (state: JuggleHudState) => void;
+  onHeadJuggleFinished: (
+    headers: number,
+    meta?: { reason: 'drop' | 'hazard' | 'exit'; hazardKind?: 'cone' | 'shoe' }
+  ) => {
     earnedMoney: number;
     xpEarned: number;
     isNewRecord: boolean;
     fatigueCost: number;
+    funGain: number;
   };
   onFoodConsumed?: (food: FoodItem) => void;
 }
@@ -93,6 +109,21 @@ interface FloatingLabel {
   color: string;
   life: number;
   maxLife: number;
+}
+
+interface JuggleHazard {
+  kind: 'cone' | 'shoe';
+  x: number;
+  baseX: number;
+  y: number;
+  vy: number;
+  rot: number;
+  vRot: number;
+  scale: number;
+  swayAmp: number;
+  swayFreq: number;
+  swayPhase: number;
+  hitR: number;
 }
 
 function drawStar(
@@ -243,6 +274,61 @@ function drawPrankObject(
     ctx.fillStyle = '#F8FAFC';
     ctx.fillRect(-13, 3, 26, 6);
   }
+
+  ctx.restore();
+}
+
+function drawFallingShoe(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rot: number,
+  scale = 1
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(scale, scale);
+
+  // Gum rubber futsal sole
+  ctx.fillStyle = '#D97706';
+  ctx.strokeStyle = '#78350F';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(-20, 5, 40, 8, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Shoe upper (club purple & coral)
+  ctx.fillStyle = '#573E8C';
+  ctx.strokeStyle = '#1F242D';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-18, 6);
+  ctx.lineTo(-16, -12);
+  ctx.lineTo(-4, -12);
+  ctx.lineTo(3, -3);
+  ctx.quadraticCurveTo(18, -2, 19, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Coral heel & toe bumper
+  ctx.fillStyle = '#E85D3F';
+  ctx.beginPath();
+  ctx.roundRect(-17, -4, 7, 9, 2);
+  ctx.fill();
+
+  // White laces
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -6);
+  ctx.lineTo(5, -4);
+  ctx.moveTo(4, -2);
+  ctx.lineTo(9, 0);
+  ctx.stroke();
 
   ctx.restore();
 }
@@ -551,6 +637,9 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
   phase,
   command,
   suspended = false,
+  triggerJuggleSeq = 0,
+  exitJuggleSeq = 0,
+  onJuggleStateChange,
   onHeadJuggleFinished,
   onFoodConsumed,
 }) => {
@@ -567,6 +656,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
     equippedBall,
     phase,
     suspended,
+    onJuggleStateChange,
     onHeadJuggleFinished,
     onFoodConsumed,
   });
@@ -582,6 +672,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
     equippedBall,
     phase,
     suspended,
+    onJuggleStateChange,
     onHeadJuggleFinished,
     onFoodConsumed,
   };
@@ -606,11 +697,14 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
     lastRandomPhraseIdx: -1,
     steamTimer: 0,
     lastCommandId: 0,
+    lastTriggerJuggleSeq: 0,
+    lastExitJuggleSeq: 0,
     petCenterScreen: { x: 0, y: 0, r: 90 },
     idleBallScreen: { x: 0, y: 0, r: 22 },
     // Live main-court head-juggling mini-game state
     juggleActive: false,
     juggleScore: 0,
+    juggleLastTier: 0,
     jugglePetX: 0,
     jugglePetVx: 0,
     jugglePointerX: null as number | null,
@@ -624,18 +718,90 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
     juggleBallSpin: 0,
     juggleBallSquash: 1,
     juggleHitCd: 0,
+    juggleHazards: [] as JuggleHazard[],
+    juggleSpawnTimer: 1.0,
     foods: [] as FlyingFood[],
     pranks: [] as FlyingPrank[],
     particles: [] as Particle[],
     labels: [] as FloatingLabel[],
   });
 
+  const finishHeadJuggleRound = useCallback(
+    (reason: 'drop' | 'hazard' | 'exit', hazardKind?: 'cone' | 'shoe') => {
+      const sim = simRef.current;
+      if (!sim.juggleActive) return;
+
+      const finalScore = sim.juggleScore;
+      sim.juggleActive = false;
+      sim.juggleScore = 0;
+      sim.juggleLastTier = 0;
+      sim.juggleHazards = [];
+      sim.juggleKeys.left = false;
+      sim.juggleKeys.right = false;
+      propsRef.current.onJuggleStateChange?.({ active: false, score: 0, level: 1 });
+
+      const canvas = canvasRef.current;
+      const w = canvas ? canvas.clientWidth : window.innerWidth;
+      const stageW = Math.min(480, w * 0.64);
+      const roamSpanSync = Math.max(40, stageW * 0.34);
+      const relSync = (sim.jugglePetX - w * 0.5) / roamSpanSync;
+      sim.petOffsetX = Math.max(-0.85, Math.min(0.85, relSync));
+      sim.targetOffsetX = sim.petOffsetX;
+      sim.nextWanderAt = sim.time + 2.4;
+
+      if (reason === 'hazard') {
+        soundEngine.playWrongBuzzer();
+        sim.shakeTimer = 0.4;
+        sim.shakeAmp = 8;
+        sim.squashX = 1.25;
+        sim.squashY = 0.78;
+      } else {
+        soundEngine.playBallDrop();
+      }
+
+      if (reason === 'exit' && finalScore === 0) {
+        return;
+      }
+
+      const res = propsRef.current.onHeadJuggleFinished(finalScore, {
+        reason,
+        hazardKind,
+      });
+      if (reason === 'hazard') {
+        const hitLabel =
+          hazardKind === 'shoe'
+            ? '¡Zapatillazo!'
+            : '¡Me comí el cono!';
+        sim.speechText =
+          finalScore > 0
+            ? `${hitLabel} ${finalScore} toques (+${res.earnedMoney}€)`
+            : `${hitLabel} ¡Esquiva lo que cae!`;
+        sim.speechTimer = 3.2;
+        sim.speechUrgent = true;
+      } else if (finalScore > 0) {
+        sim.speechText = res.isNewRecord
+          ? `¡Récord: ${finalScore} toques! (-${res.fatigueCost}% energía)`
+          : `¡${finalScore} toques! +${res.earnedMoney}€ (-${res.fatigueCost}% energía)`;
+        sim.speechTimer = 3.2;
+        sim.speechUrgent = false;
+      } else {
+        sim.speechText = '¡Vaya, se cayó a la primera! Prueba otra vez.';
+        sim.speechTimer = 2.4;
+        sim.speechUrgent = false;
+      }
+    },
+    []
+  );
+
   // Keyboard controls while actively juggling on the main court
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const sim = simRef.current;
       if (!sim.juggleActive || propsRef.current.suspended) return;
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finishHeadJuggleRound('exit');
+      } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         sim.juggleKeys.left = true;
         sim.jugglePointerX = null;
@@ -673,7 +839,71 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', clearKeys);
     };
+  }, [finishHeadJuggleRound]);
+
+  const beginHeadJuggle = useCallback(() => {
+    const sim = simRef.current;
+    const { hunger: currentHunger, phase: currentPhase } = propsRef.current;
+    if (currentPhase !== 'PLAYING') return;
+
+    if (currentHunger < 15) {
+      soundEngine.playWrongBuzzer();
+      sim.shakeTimer = 0.25;
+      sim.shakeAmp = 4;
+      sim.speechText = '¡Sin fuelle! Dame de comer antes de hacer toques.';
+      sim.speechTimer = 3.0;
+      sim.speechUrgent = true;
+      return;
+    }
+
+    const canvas = canvasRef.current;
+    const w = canvas ? canvas.clientWidth : window.innerWidth;
+    const h = canvas ? canvas.clientHeight : window.innerHeight;
+    const fullPetSize = getCoachSpriteSize(w, h, true);
+    const fullGroundY = h - Math.max(38, Math.round(h * 0.08));
+
+    soundEngine.playHeaderBoop(1, false);
+    sim.juggleActive = true;
+    sim.juggleScore = 0;
+    sim.juggleLastTier = 0;
+    sim.juggleHazards = [];
+    sim.juggleSpawnTimer = 1.0;
+    sim.jugglePetX = Math.max(fullPetSize * 0.5, Math.min(w - fullPetSize * 0.5, sim.petCenterScreen.x));
+    sim.jugglePetVx = 0;
+    sim.jugglePointerX = sim.jugglePetX;
+    sim.juggleJumpBuffer = 0;
+    sim.juggleBallX = sim.jugglePetX + (Math.random() - 0.5) * 32;
+    sim.juggleBallY = Math.max(110, fullGroundY - fullPetSize * 2.1);
+    sim.juggleBallVx = (Math.random() - 0.5) * 85;
+    sim.juggleBallVy = -260;
+    sim.juggleBallRot = 0;
+    sim.juggleBallSpin = 1.6;
+    sim.juggleBallSquash = 1;
+    sim.juggleHitCd = 0.1;
+    sim.speechTimer = 0;
+    propsRef.current.onJuggleStateChange?.({ active: true, score: 0, level: 1 });
   }, []);
+
+  useEffect(() => {
+    if (!exitJuggleSeq || exitJuggleSeq === simRef.current.lastExitJuggleSeq) {
+      return;
+    }
+    simRef.current.lastExitJuggleSeq = exitJuggleSeq;
+    finishHeadJuggleRound('exit');
+  }, [exitJuggleSeq, finishHeadJuggleRound]);
+
+  useEffect(() => {
+    if (
+      !triggerJuggleSeq ||
+      triggerJuggleSeq === simRef.current.lastTriggerJuggleSeq ||
+      suspended ||
+      phase !== 'PLAYING'
+    ) {
+      return;
+    }
+    simRef.current.lastTriggerJuggleSeq = triggerJuggleSeq;
+    beginHeadJuggle();
+  }, [triggerJuggleSeq, suspended, phase, beginHeadJuggle]);
 
   useEffect(() => {
     if (!command || command.id === simRef.current.lastCommandId) return;
@@ -914,10 +1144,11 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       h: number,
       time: number,
       mood: MoodState,
-      tier: number
+      tier: number,
+      juggleMode: boolean
     ) => {
-      // Raised court horizon so Entrenagochy's eyes land cleanly on the upper Rule-of-Thirds line (~36% h)
-      const floorY = Math.round(h * 0.48);
+      // During head juggling, expand the court floor across almost the entire viewport!
+      const floorY = juggleMode ? Math.round(h * 0.24) : Math.round(h * 0.48);
 
       // 1. Pavilion Back Wall
       const wallGrad = ctx.createLinearGradient(0, 0, 0, floorY);
@@ -1333,8 +1564,10 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       // Placing groundY so eyes fall squarely on the upper third (~36% of viewport height)
       // keeps Entrenagochy high, prominent, and 100% clear of bottom controls!
       const targetEyeY = h * 0.36;
-      const estimatedPetSize = Math.min(212, Math.max(142, Math.min(w * 0.3, h * 0.27)));
-      const groundY = Math.max(floorY + 34, Math.round(targetEyeY + estimatedPetSize * 0.54));
+      const estimatedPetSize = getCoachSpriteSize(w, h, juggleMode);
+      const groundY = juggleMode
+        ? h - Math.max(38, Math.round(h * 0.08))
+        : Math.max(floorY + 34, Math.round(targetEyeY + estimatedPetSize * 0.54));
 
       return {
         floorY,
@@ -1430,8 +1663,11 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       if ((suspended || phase !== 'PLAYING' || mood === 'muerto') && sim.juggleActive) {
         sim.juggleActive = false;
         sim.juggleScore = 0;
+        sim.juggleLastTier = 0;
+        sim.juggleHazards = [];
         sim.juggleKeys.left = false;
         sim.juggleKeys.right = false;
+        propsRef.current.onJuggleStateChange?.({ active: false, score: 0, level: 1 });
       }
 
       // Skip all background GPU/CPU work while full-screen Quiz/Vídeo modal covers the court or tab is hidden
@@ -1448,12 +1684,15 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       const stage = getEvolutionStage(level);
-      const petSizeEst = getCoachSpriteSize(w, h);
-      const floorYEst = Math.round(h * 0.48);
-      const groundYEst = Math.max(
-        floorYEst + 34,
-        Math.round(h * 0.36 + petSizeEst * 0.54)
-      );
+      const juggleMode = sim.juggleActive && phase === 'PLAYING' && mood !== 'muerto';
+      const petSizeEst = getCoachSpriteSize(w, h, juggleMode);
+      const floorYEst = juggleMode ? Math.round(h * 0.24) : Math.round(h * 0.48);
+      const groundYEst = juggleMode
+        ? h - Math.max(38, Math.round(h * 0.08))
+        : Math.max(
+            floorYEst + 34,
+            Math.round(h * 0.36 + petSizeEst * 0.54)
+          );
 
       const isPaused = phase === 'PAUSED';
       if (!isPaused) {
@@ -1510,28 +1749,28 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
             sim.juggleBallSquash += (1 - sim.juggleBallSquash) * Math.min(1, dt * 14);
             sim.juggleHitCd = Math.max(0, sim.juggleHitCd - dt);
 
-            const ballR = Math.min(23, Math.max(17, petSizeEst * 0.11));
-            const difficultyTier = Math.min(6, Math.floor(sim.juggleScore / 7));
-            const gravity = 760 + difficultyTier * 55;
+            const ballR = Math.min(23, Math.max(17, petSizeEst * 0.14));
+            const difficultyTier = Math.min(7, Math.floor(sim.juggleScore / 5));
+            const gravity = 760 + difficultyTier * 54;
 
             sim.juggleBallVy += gravity * dt;
             sim.juggleBallX += sim.juggleBallVx * dt;
             sim.juggleBallY += sim.juggleBallVy * dt;
             sim.juggleBallRot += sim.juggleBallSpin * dt;
 
-            // Side wall bounce
-            if (sim.juggleBallX - ballR < 14) {
-              sim.juggleBallX = 14 + ballR;
-              sim.juggleBallVx = Math.abs(sim.juggleBallVx) * 0.84;
+            // Side wall bounce across the full court width
+            if (sim.juggleBallX - ballR < 12) {
+              sim.juggleBallX = 12 + ballR;
+              sim.juggleBallVx = Math.abs(sim.juggleBallVx) * 0.86;
               sim.juggleBallSpin = Math.abs(sim.juggleBallSpin);
-            } else if (sim.juggleBallX + ballR > w - 14) {
-              sim.juggleBallX = w - 14 - ballR;
-              sim.juggleBallVx = -Math.abs(sim.juggleBallVx) * 0.84;
+            } else if (sim.juggleBallX + ballR > w - 12) {
+              sim.juggleBallX = w - 12 - ballR;
+              sim.juggleBallVx = -Math.abs(sim.juggleBallVx) * 0.86;
               sim.juggleBallSpin = -Math.abs(sim.juggleBallSpin);
             }
 
             // Top ceiling gentle bounce
-            const topBound = 66;
+            const topBound = 72;
             if (sim.juggleBallY - ballR < topBound) {
               sim.juggleBallY = topBound + ballR;
               sim.juggleBallVy = Math.abs(sim.juggleBallVy) * 0.58;
@@ -1539,7 +1778,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
 
             // Forehead collision with Entrenagochy
             const headCenterY = groundYEst - petSizeEst * 0.5 + sim.jumpY;
-            const headHitR = petSizeEst * 0.43;
+            const headHitR = petSizeEst * 0.44;
             const dx = sim.juggleBallX - sim.jugglePetX;
             const dy = sim.juggleBallY - (headCenterY - 6);
             const dist = Math.hypot(dx, dy);
@@ -1550,6 +1789,25 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
               sim.juggleHitCd = 0.14;
               sim.juggleScore += 1;
 
+              const newTier = Math.min(7, Math.floor(sim.juggleScore / 5));
+              propsRef.current.onJuggleStateChange?.({
+                active: true,
+                score: sim.juggleScore,
+                level: newTier + 1,
+              });
+              if (newTier > sim.juggleLastTier) {
+                sim.juggleLastTier = newTier;
+                sim.labels.push({
+                  x: w / 2,
+                  y: Math.max(120, h * 0.28),
+                  vy: -28,
+                  text: `¡NIVEL ${newTier + 1}! ¡Más rápido!`,
+                  color: '#FDE047',
+                  life: 0,
+                  maxLife: 1.4,
+                });
+              }
+
               const nx = dist > 0.01 ? dx / dist : 0;
               const ny = dist > 0.01 ? dy / dist : -1;
               sim.juggleBallX = sim.jugglePetX + nx * (hitDist + 2);
@@ -1557,11 +1815,11 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
 
               const offsetNorm = Math.max(-1, Math.min(1, dx / headHitR));
               const basePopVy = -(
-                Math.min(620, Math.max(495, h * 0.68)) +
-                Math.min(115, difficultyTier * 16)
+                Math.min(760, Math.max(545, h * 0.78)) +
+                Math.min(130, newTier * 18)
               );
-              sim.juggleBallVy = isPower ? basePopVy * 1.09 : basePopVy;
-              sim.juggleBallVx = offsetNorm * 275 + sim.jugglePetVx * 0.22;
+              sim.juggleBallVy = isPower ? basePopVy * 1.08 : basePopVy;
+              sim.juggleBallVx = offsetNorm * (285 + newTier * 14) + sim.jugglePetVx * 0.22;
               sim.juggleBallSpin = (sim.juggleBallVx / 48) * (isPower ? 1.35 : 1);
 
               sim.juggleBallSquash = 0.76;
@@ -1611,34 +1869,98 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
               });
             }
 
-            // Ball hits floor -> finish round & grant rewards + fatigue
-            if (sim.juggleBallY + ballR >= groundYEst + 14) {
-              const finalScore = sim.juggleScore;
-              sim.juggleActive = false;
-              sim.juggleScore = 0;
-              sim.juggleKeys.left = false;
-              sim.juggleKeys.right = false;
+            // Falling shoes & cones to dodge (starts after score >= 2, scales with difficultyTier)
+            if (sim.juggleScore >= 2) {
+              sim.juggleSpawnTimer -= dt;
+              if (sim.juggleSpawnTimer <= 0) {
+                const spawnInterval = Math.max(0.54, 1.85 - difficultyTier * 0.21);
+                sim.juggleSpawnTimer = spawnInterval * (0.85 + Math.random() * 0.3);
 
-              const stageW = Math.min(480, w * 0.64);
-              const roamSpanSync = Math.max(40, stageW * 0.34);
-              const relSync = (sim.jugglePetX - w * 0.5) / roamSpanSync;
-              sim.petOffsetX = Math.max(-0.85, Math.min(0.85, relSync));
-              sim.targetOffsetX = sim.petOffsetX;
-              sim.nextWanderAt = sim.time + 2.4;
+                const spawnHazard = (forcedX?: number) => {
+                  const kind: 'cone' | 'shoe' = Math.random() < 0.5 ? 'shoe' : 'cone';
+                  const pad = 34;
+                  const spawnX =
+                    forcedX !== undefined
+                      ? Math.max(pad, Math.min(w - pad, forcedX))
+                      : pad + Math.random() * Math.max(40, w - pad * 2);
+                  const fallSpd = 185 + difficultyTier * 42 + Math.random() * 48;
+                  sim.juggleHazards.push({
+                    kind,
+                    x: spawnX,
+                    baseX: spawnX,
+                    y: -28,
+                    vy: fallSpd,
+                    rot: (Math.random() - 0.5) * 0.6,
+                    vRot: kind === 'shoe' ? (Math.random() > 0.5 ? 2.8 : -2.8) : (Math.random() - 0.5) * 1.4,
+                    scale: Math.min(1.12, Math.max(0.86, w / 460)),
+                    swayAmp: kind === 'shoe' && difficultyTier >= 1 ? 18 + difficultyTier * 4 : 0,
+                    swayFreq: 2.6 + Math.random() * 1.2,
+                    swayPhase: Math.random() * Math.PI * 2,
+                    hitR: kind === 'shoe' ? 14 : 13,
+                  });
+                };
 
-              soundEngine.playBallDrop();
-              const res = onHeadJuggleFinished(finalScore);
-              if (finalScore > 0) {
-                sim.speechText = res.isNewRecord
-                  ? `¡Récord: ${finalScore} toques! (-${res.fatigueCost}% energía)`
-                  : `¡${finalScore} toques! +${res.earnedMoney}€ (-${res.fatigueCost}% energía)`;
-                sim.speechTimer = 3.2;
-                sim.speechUrgent = false;
-              } else {
-                sim.speechText = '¡Vaya, se cayó a la primera! Prueba otra vez.';
-                sim.speechTimer = 2.4;
-                sim.speechUrgent = false;
+                spawnHazard();
+                // From tier 2+, occasionally drop a second spaced obstacle leaving a wide safe lane
+                if (difficultyTier >= 2 && Math.random() < Math.min(0.55, 0.2 + difficultyTier * 0.06)) {
+                  const lastH = sim.juggleHazards[sim.juggleHazards.length - 1];
+                  const offset = (lastH.baseX < w * 0.5 ? 1 : -1) * Math.max(120, w * 0.34);
+                  spawnHazard(lastH.baseX + offset);
+                }
               }
+            }
+
+            // Update falling hazards & check coach collision
+            let hitHazardKind: 'cone' | 'shoe' | null = null;
+            const coachBodyR = petSizeEst * 0.32;
+            const coachBodyY = groundYEst - petSizeEst * 0.46 + sim.jumpY;
+
+            for (let i = sim.juggleHazards.length - 1; i >= 0; i--) {
+              const hz = sim.juggleHazards[i];
+              hz.y += hz.vy * dt;
+              hz.rot += hz.vRot * dt;
+              if (hz.swayAmp > 0) {
+                hz.x = Math.max(
+                  26,
+                  Math.min(
+                    w - 26,
+                    hz.baseX + Math.sin(sim.time * hz.swayFreq + hz.swayPhase) * hz.swayAmp
+                  )
+                );
+              }
+
+              const hDist = Math.hypot(hz.x - sim.jugglePetX, hz.y - coachBodyY);
+              if (hDist < coachBodyR + hz.hitR) {
+                hitHazardKind = hz.kind;
+                for (let k = 0; k < 14; k++) {
+                  const ang = Math.random() * Math.PI * 2;
+                  const spd = 80 + Math.random() * 150;
+                  sim.particles.push({
+                    x: hz.x,
+                    y: hz.y,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd - 40,
+                    size: 5 + Math.random() * 4,
+                    color: k % 2 === 0 ? '#DC2626' : '#F97316',
+                    alpha: 1,
+                    life: 0,
+                    maxLife: 0.65,
+                    shape: k % 3 === 0 ? 'star' : 'circle',
+                  });
+                }
+                break;
+              }
+
+              if (hz.y > groundYEst + 36) {
+                sim.juggleHazards.splice(i, 1);
+              }
+            }
+
+            if (hitHazardKind) {
+              finishHeadJuggleRound('hazard', hitHazardKind);
+            } else if (sim.juggleBallY + ballR >= groundYEst + 14) {
+              // Ball hits floor -> finish round & grant rewards + fatigue
+              finishHeadJuggleRound('drop');
             }
           } else {
             if (mood !== 'muerto') {
@@ -1886,12 +2208,13 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
         h,
         sim.time,
         mood,
-        stage.tier
+        stage.tier,
+        juggleMode
       );
 
-      const petSize = getCoachSpriteSize(w, h);
+      const petSize = getCoachSpriteSize(w, h, juggleMode);
       const roamSpan = Math.max(40, stageWidth * 0.34);
-      const petX = sim.juggleActive
+      const petX = juggleMode
         ? sim.jugglePetX
         : stageCenterX + sim.petOffsetX * roamSpan;
 
@@ -1917,8 +2240,8 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
         r: petSize * 0.48,
       };
 
-      // Always-visible team inside joke: 8L water garrafa wearing the purple team jersey
-      {
+      // Always-visible team inside joke: 8L water garrafa wearing the purple team jersey (hidden during full-court juggle)
+      if (!juggleMode) {
         const jugScale = Math.min(1.18, Math.max(0.8, Math.min(w / 480, h / 640)));
         const jugX =
           w > 540
@@ -2000,14 +2323,33 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       }
 
       // Interactive Head-Juggling Futsal Ball (resting invite OR live airborne rally!)
-      if (sim.juggleActive) {
-        const ballR = Math.min(23, Math.max(17, petSize * 0.11));
-        const hNorm = Math.max(0.24, 1 - (groundY - sim.juggleBallY) / 360);
+      if (juggleMode) {
+        // Render falling shoes & cones with floor shadow telegraph
+        for (const hz of sim.juggleHazards) {
+          const hNorm = Math.max(0.25, 1 - Math.max(0, groundY - hz.y) / Math.max(240, h * 0.7));
+          ctx.fillStyle = 'rgba(220, 38, 38, 0.25)';
+          ctx.beginPath();
+          ctx.ellipse(hz.x, groundY + 6, 15 * hNorm, 5 * hNorm, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (hz.kind === 'shoe') {
+            drawFallingShoe(ctx, hz.x, hz.y, hz.rot, hz.scale);
+          } else {
+            ctx.save();
+            ctx.translate(hz.x, hz.y);
+            ctx.scale(hz.scale, hz.scale);
+            drawPrankObject(ctx, 'cone', 0, 0, hz.rot);
+            ctx.restore();
+          }
+        }
+
+        const ballR = Math.min(23, Math.max(17, petSize * 0.14));
+        const hNorm = Math.max(0.24, 1 - (groundY - sim.juggleBallY) / 420);
         ctx.fillStyle = 'rgba(10, 28, 48, 0.32)';
         ctx.beginPath();
         ctx.ellipse(
           sim.juggleBallX,
-          groundY + 12,
+          groundY + 10,
           ballR * hNorm,
           5.5 * hNorm,
           0,
@@ -2021,31 +2363,6 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
         ctx.scale(2 - sim.juggleBallSquash, sim.juggleBallSquash);
         ctx.rotate(sim.juggleBallRot);
         drawStyledFutsalBall(ctx, 0, 0, ballR, equippedBall);
-        ctx.restore();
-
-        // Compact live header score banner centered high on court
-        ctx.save();
-        const scoreLabel = `TOQUES: ${sim.juggleScore}  ·  RÉCORD: ${Math.max(
-          bestHeaders,
-          sim.juggleScore
-        )}`;
-        ctx.font = '800 13px "JetBrains Mono", monospace';
-        const tw = ctx.measureText(scoreLabel).width;
-        const bw = tw + 26;
-        const bh = 30;
-        const bx = w / 2 - bw / 2;
-        const by = Math.max(16, Math.min(92, h * 0.12));
-        ctx.fillStyle = '#18202C';
-        ctx.strokeStyle = '#FACC15';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 10);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#FDE047';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(scoreLabel, w / 2, by + bh / 2 + 0.5);
         ctx.restore();
       } else {
         // Resting interactive futsal ball inviting the player to start head-juggling
@@ -2231,32 +2548,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       distBall <= sim.idleBallScreen.r * 1.9 ||
       distPet <= sim.petCenterScreen.r * 1.15
     ) {
-      if (hunger < 15) {
-        soundEngine.playWrongBuzzer();
-        sim.shakeTimer = 0.25;
-        sim.shakeAmp = 4;
-        sim.speechText = '¡Sin fuelle! Dame de comer antes de hacer toques.';
-        sim.speechTimer = 3.0;
-        sim.speechUrgent = true;
-        return;
-      }
-
-      soundEngine.playHeaderBoop(1, false);
-      sim.juggleActive = true;
-      sim.juggleScore = 0;
-      sim.jugglePetX = sim.petCenterScreen.x;
-      sim.jugglePetVx = 0;
-      sim.jugglePointerX = sim.petCenterScreen.x;
-      sim.juggleJumpBuffer = 0;
-      sim.juggleBallX = sim.petCenterScreen.x + (Math.random() - 0.5) * 36;
-      sim.juggleBallY = Math.max(92, sim.petCenterScreen.y - sim.petCenterScreen.r * 1.85);
-      sim.juggleBallVx = (Math.random() - 0.5) * 85;
-      sim.juggleBallVy = -190;
-      sim.juggleBallRot = 0;
-      sim.juggleBallSpin = 1.6;
-      sim.juggleBallSquash = 1;
-      sim.juggleHitCd = 0.1;
-      sim.speechTimer = 0;
+      beginHeadJuggle();
       return;
     }
 

@@ -61,3 +61,11 @@ CREATE TABLE IF NOT EXISTS player_saves (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS match_rooms (
+  code TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  host_json TEXT NOT NULL,
+  guest_json TEXT
+);

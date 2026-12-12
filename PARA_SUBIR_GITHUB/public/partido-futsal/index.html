@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#103B5E">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Partido 40×20 — Entrenagochy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+</head>
+<body>
+
+  <!-- HUD SUPERIOR -->
+  <header class="match-hud">
+    <div class="hud-left">
+      <button id="btn-exit-match" class="tactile-btn btn-paper btn-sm hud-icon-btn hidden" title="Salir del partido" aria-label="Salir del partido">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      </button>
+      <button id="btn-tactics" class="tactile-btn btn-purple btn-sm" disabled title="Pizarra de sistema">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18"/><circle cx="12" cy="12" r="2.5"/></svg>
+        <span>Táctica</span>
+      </button>
+    </div>
+
+    <div class="scoreboard-pill" aria-label="Marcador del partido">
+      <div class="team-score-block">
+        <div class="team-tag">
+          <span id="hud-p1-swatch" class="team-swatch" style="background:#573E8C"></span>
+          <span id="hud-p1-name" class="name">LOCAL</span>
+        </div>
+        <div class="goal-dots" id="dots1"></div>
+        <span id="hud-p1-score" class="score-num">0</span>
+      </div>
+
+      <div id="timer" class="timer-box">02:00</div>
+
+      <div class="team-score-block">
+        <span id="hud-p2-score" class="score-num">0</span>
+        <div class="goal-dots" id="dots2"></div>
+        <div class="team-tag" style="justify-content:flex-end">
+          <span id="hud-p2-name" class="name">RIVAL</span>
+          <span id="hud-p2-swatch" class="team-swatch" style="background:#DC2626"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <button id="btn-mute" class="tactile-btn btn-paper btn-sm hud-icon-btn" title="Silenciar audio" aria-label="Silenciar audio">
+        <svg id="icon-sound-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        <svg id="icon-sound-off" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      </button>
+      <button id="btn-fullscreen" class="tactile-btn btn-paper btn-sm hud-icon-btn" title="Pantalla completa" aria-label="Pantalla completa">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- PISTA VERTICAL 40x20 -->
+  <main class="view-container">
+    <div class="court-frame" id="court-frame">
+      <div id="goal-anim-container"></div>
+      <div id="status-msg" class="match-status hidden"></div>
+      <canvas id="gameCanvas" width="500" height="900"></canvas>
+      <div id="controls-hint" class="controls-hint-bar hidden">
+        Toca o arrastra tus fichas · Con balón, arrastra para pasar o chutar
+      </div>
+    </div>
+  </main>
+
+  <!-- MENÚ PRINCIPAL -->
+  <div id="main-menu" class="overlay-backdrop">
+    <div class="tactile-panel modal-box">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <div class="emblem-badge">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="12" cy="12" r="9"/><polygon points="12,7 16,10 14.5,15 9.5,15 8,10" fill="currentColor"/></svg>
+          </div>
+          <div>
+            <h1 class="modal-title">PARTIDO 40×20</h1>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-body">
+        <div>
+          <label class="field-label" for="player-formation">Sistema</label>
+          <select id="player-formation" class="select-box">
+            <option value="1-2-1">1-2-1 Rombo</option>
+            <option value="3-1">3-1 Pívot</option>
+            <option value="2-2">2-2 Cuadrado</option>
+            <option value="4-0">4-0 Línea</option>
+          </select>
+        </div>
+
+        <!-- Tabs: vs IA | vs Player -->
+        <div class="tabs-row" role="tablist">
+          <button type="button" id="tab-ai" class="tab-btn active" role="tab">vs IA</button>
+          <button type="button" id="tab-online" class="tab-btn" role="tab">vs Player</button>
+        </div>
+
+        <!-- PANEL vs IA -->
+        <div id="panel-ai" style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <label class="field-label" for="rival-select">Contrincante</label>
+            <select id="rival-select" class="select-box"></select>
+            <div id="rival-custom-wrap" class="hidden" style="margin-top:6px;">
+              <input type="text" id="rival-custom" class="input-box" placeholder="Nombre del contrincante" maxlength="14">
+            </div>
+          </div>
+
+          <div>
+            <label class="field-label">Nivel</label>
+            <div class="chip-group" id="ai-diff-group">
+              <button type="button" class="choice-chip" data-diff="easy">Regional</button>
+              <button type="button" class="choice-chip selected" data-diff="normal">Tercera</button>
+              <button type="button" class="choice-chip" data-diff="pro">Leyenda</button>
+            </div>
+          </div>
+
+          <button type="button" id="btn-start-ai" class="tactile-btn btn-coral btn-lg">
+            Jugar vs IA
+          </button>
+        </div>
+
+        <!-- PANEL vs Player (Online enlace directo) -->
+        <div id="panel-online" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+          <button type="button" id="btn-create-link" class="tactile-btn btn-purple btn-lg">
+            Crear enlace de invitación
+          </button>
+          <p id="menu-error" class="error-msg hidden"></p>
+        </div>
+
+        <!-- HISTORIAL (oculto si vacío) -->
+        <div id="history-section" class="hidden">
+          <label class="field-label">Últimos partidos</label>
+          <div id="history-list" class="list-stack"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOBBY SALA ONLINE (ENLACE DIRECTO) -->
+  <div id="lobby-screen" class="overlay-backdrop hidden">
+    <div class="tactile-panel modal-box">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <div class="emblem-badge" style="background:var(--emerald);">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </div>
+          <div>
+            <h2 class="modal-title">VS PLAYER</h2>
+            <p id="lobby-title" class="modal-subtitle">Comparte el enlace para empezar</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-body">
+        <div id="invite-link-box" style="display:flex; flex-direction:column; gap:6px;">
+          <div style="display:flex; gap:6px; align-items:stretch;">
+            <input type="text" id="invite-link-input" class="input-box" readonly style="font-size:11px; flex:1; text-overflow:ellipsis;">
+            <button type="button" id="btn-copy-link" class="tactile-btn btn-purple btn-md" style="white-space:nowrap;">Copiar</button>
+          </div>
+          <p id="copy-feedback" style="text-align:center; font-size:11px; font-weight:700; color:var(--ink-muted);">
+            Quien abra este enlace entrará directo al partido
+          </p>
+        </div>
+
+        <div class="list-stack">
+          <div class="player-ready-row">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span id="lobby-p1-swatch" class="team-swatch" style="width:14px; height:14px; background:#573E8C;"></span>
+              <span id="lobby-p1-name">Local</span>
+            </div>
+            <span id="lobby-p1-status" class="status-pill wait">Esperando</span>
+          </div>
+
+          <div class="player-ready-row">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span id="lobby-p2-swatch" class="team-swatch" style="width:14px; height:14px; background:#DC2626;"></span>
+              <span id="lobby-p2-name">Esperando rival…</span>
+            </div>
+            <span id="lobby-p2-status" class="status-pill wait">Vacío</span>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <button type="button" id="btn-ready" class="tactile-btn btn-emerald btn-md" disabled>¡Listo!</button>
+          <button type="button" id="btn-leave" class="tactile-btn btn-paper btn-md">Salir</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL PIZARRA TÁCTICA -->
+  <div id="tactics-modal" class="overlay-backdrop hidden">
+    <div class="tactile-panel modal-box" style="max-width:360px;">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <div class="emblem-badge">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18"/></svg>
+          </div>
+          <div>
+            <h2 class="modal-title">PIZARRA TÁCTICA</h2>
+            <p class="modal-subtitle">Cambia tu dibujo en el 40×20</p>
+          </div>
+        </div>
+        <button type="button" id="btn-close-tactics" class="tactile-btn btn-paper btn-sm hud-icon-btn" aria-label="Cerrar">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="chip-group chip-group-4" id="tactics-choice-group">
+          <button type="button" class="choice-chip" data-form="1-2-1">1-2-1 Rombo</button>
+          <button type="button" class="choice-chip" data-form="3-1">3-1 Pívot</button>
+          <button type="button" class="choice-chip" data-form="2-2">2-2 Cuadrado</button>
+          <button type="button" class="choice-chip" data-form="4-0">4-0 Línea</button>
+        </div>
+        <div class="info-banner" id="tactics-hint">
+          En balón parado o tras un gol se coloca al instante; en juego vivo se aplicará en la siguiente interrupción.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL RESUMEN POST-PARTIDO -->
+  <div id="match-summary-modal" class="overlay-backdrop hidden">
+    <div class="tactile-panel modal-box" style="max-width:390px;">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <div class="emblem-badge" style="background:var(--gold); color:var(--ink);">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+          </div>
+          <div>
+            <h2 id="summary-title" class="modal-title">¡FINAL DEL PARTIDO!</h2>
+            <p id="summary-subtitle" class="modal-subtitle">Acta del encuentro 40×20</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-body">
+        <div class="tactile-card" style="padding:14px; display:flex; align-items:center; justify-content:space-between; gap:10px;">
+          <div style="text-align:center; flex:1;">
+            <div id="sum-p1-name" style="font-size:12px; font-weight:800; color:var(--ink-muted);">LOCAL</div>
+            <div id="sum-p1-score" class="font-mono-num" style="font-size:34px; font-weight:800; line-height:1.1;">0</div>
+          </div>
+          <div style="font-family:var(--font-display); font-weight:800; color:var(--ink-muted); font-size:14px;">VS</div>
+          <div style="text-align:center; flex:1;">
+            <div id="sum-p2-name" style="font-size:12px; font-weight:800; color:var(--ink-muted);">RIVAL</div>
+            <div id="sum-p2-score" class="font-mono-num" style="font-size:34px; font-weight:800; line-height:1.1;">0</div>
+          </div>
+        </div>
+
+        <div class="stats-grid" id="summary-stats"></div>
+
+        <p id="rematch-notice" class="info-banner hidden" style="text-align:center;"></p>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <button type="button" id="btn-rematch" class="tactile-btn btn-coral btn-md">Revancha</button>
+          <button type="button" id="btn-summary-menu" class="tactile-btn btn-paper btn-md">Vestuario</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

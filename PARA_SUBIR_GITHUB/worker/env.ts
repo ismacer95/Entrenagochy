@@ -83,6 +83,15 @@ export function ensureSchema(db: D1Database): Promise<void> {
             updated_at INTEGER NOT NULL
           )`
         ),
+        db.prepare(
+          `CREATE TABLE IF NOT EXISTS match_rooms (
+            code TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            host_json TEXT NOT NULL,
+            guest_json TEXT
+          )`
+        ),
       ])
       .then(() => undefined)
       .catch((err) => {

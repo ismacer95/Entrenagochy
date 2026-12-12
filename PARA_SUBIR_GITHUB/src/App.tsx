@@ -17,15 +17,24 @@ import { AlertsPanel } from './components/AlertsPanel';
 import { DevExportModal } from './components/DevExportModal';
 import { EvolutionModal } from './components/EvolutionModal';
 import { FoodIcon } from './components/FoodIcon';
+import {
+  FutsalMatchModal,
+  FutsalMatchResultPayload,
+} from './components/FutsalMatchModal';
 import { FutsalQuizModal } from './components/FutsalQuizModal';
 import { GameOverModal } from './components/GameOverModal';
-import { GymCanvas } from './components/GymCanvas';
+import { GymCanvas, JuggleHudState } from './components/GymCanvas';
+import {
+  HeadJuggleSummaryData,
+  HeadJuggleSummaryModal,
+} from './components/HeadJuggleSummaryModal';
 import { MvpModal } from './components/MvpModal';
 import { PauseModal } from './components/PauseModal';
 import {
   PlayBuilderModal,
   PlayCompletionSummary,
 } from './components/PlayBuilderModal';
+import { PlayHubModal, PlayHubModeId } from './components/PlayHubModal';
 import { ShopModal } from './components/ShopModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { UserIdentityModal } from './components/UserIdentityModal';
@@ -86,6 +95,7 @@ import {
 } from './game/persistence';
 import {
   applyFeedAction,
+  applyFutsalMatchReward,
   applyHeadJuggleReward,
   applyPlayCompletedReward,
   applyPrankAction,
@@ -115,6 +125,8 @@ import {
 type ActiveModal =
   | 'none'
   | 'evolution'
+  | 'play_hub'
+  | 'futsal_match'
   | 'quiz'
   | 'play'
   | 'alerts'
@@ -178,6 +190,30 @@ export default function App() {
     pollo: 0,
   });
   const [prankCooldown, setPrankCooldown] = useState<number>(0);
+  const [triggerJuggleSeq, setTriggerJuggleSeq] = useState<number>(0);
+  const [exitJuggleSeq, setExitJuggleSeq] = useState<number>(0);
+  const [juggleState, setJuggleState] = useState<JuggleHudState>({
+    active: false,
+    score: 0,
+    level: 1,
+  });
+  const [juggleSummary, setJuggleSummary] =
+    useState<HeadJuggleSummaryData | null>(null);
+  const [pendingMatchRoom, setPendingMatchRoom] = useState<string | null>(() => {
+    try {
+      const url = new URL(window.location.href);
+      const code = (url.searchParams.get('matchRoom') || '').trim().toUpperCase();
+      if (code) {
+        url.searchParams.delete('matchRoom');
+        window.history.replaceState({}, '', url.pathname + url.search);
+        return code;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return null;
+  });
+  const [activeMatchRoom, setActiveMatchRoom] = useState<string | null>(null);
   const [command, setCommand] = useState<CanvasCommand | null>(null);
 
   const commandSeqRef = useRef(1);
@@ -495,10 +531,13 @@ export default function App() {
   useEffect(() => {
     if (
       phase !== 'PLAYING' ||
+      activeModal === 'play_hub' ||
+      activeModal === 'futsal_match' ||
       activeModal === 'quiz' ||
       activeModal === 'play' ||
       activeModal === 'shop' ||
-      activeModal === 'mvp'
+      activeModal === 'mvp' ||
+      Boolean(juggleSummary)
     ) {
       return;
     }
@@ -755,6 +794,17 @@ export default function App() {
     }
   }, [phase, username, refreshMvpState]);
 
+  // Direct invite link to 1v1 Futsal match (/?matchRoom=XXXX)
+  useEffect(() => {
+    if (!pendingMatchRoom || !username) return;
+    if (phase === 'TITLE_MENU') {
+      setPhase('PLAYING');
+    }
+    setActiveMatchRoom(pendingMatchRoom);
+    setPendingMatchRoom(null);
+    setActiveModal('futsal_match');
+  }, [pendingMatchRoom, username, phase]);
+
   const handleSaveUsername = useCallback(
     (name: string) => {
       soundEngine.playUiClick();
@@ -960,7 +1010,10 @@ export default function App() {
 
   // Head Juggling Mini-game reward outcome
   const handleHeadJuggleFinished = useCallback(
-    (headers: number) => {
+    (
+      headers: number,
+      meta?: { reason: 'drop' | 'hazard' | 'exit'; hazardKind?: 'cone' | 'shoe' }
+    ) => {
       const outcome = applyHeadJuggleReward(petRef.current, headers);
       petRef.current = outcome.pet;
       setPet(outcome.pet);
@@ -986,11 +1039,26 @@ export default function App() {
         handleGrowthEvents(outcome);
       }
 
+      if (meta && (meta.reason === 'drop' || meta.reason === 'hazard')) {
+        setJuggleSummary({
+          score: headers,
+          bestHeaders: outcome.pet.bestHeaders,
+          isNewRecord: outcome.isNewRecord,
+          earnedMoney,
+          xpEarned: outcome.xpEarned,
+          fatigueCost: outcome.fatigueCost,
+          funGain: outcome.funGain,
+          reason: meta.reason,
+          hazardKind: meta.hazardKind,
+        });
+      }
+
       return {
         earnedMoney,
         xpEarned: outcome.xpEarned,
         isNewRecord: outcome.isNewRecord,
         fatigueCost: outcome.fatigueCost,
+        funGain: outcome.funGain,
       };
     },
     [issueCommand, handleGrowthEvents, emitTelemetry]
@@ -1036,6 +1104,55 @@ export default function App() {
         xpEarned: outcome.xpEarned,
         earnedMoney,
         newFun: outcome.pet.fun,
+      };
+    },
+    [issueCommand, handleGrowthEvents, emitTelemetry]
+  );
+
+  // Embedded Partido Futsal 40x20 completion reward
+  const handleFutsalMatchFinished = useCallback(
+    (payload: FutsalMatchResultPayload) => {
+      const outcome = applyFutsalMatchReward(petRef.current, payload.result);
+      petRef.current = outcome.pet;
+      setPet(outcome.pet);
+      emitTelemetry('play_completed', outcome.pet, {
+        mode: 'futsal_match',
+        result: payload.result,
+        score: `${payload.myScore}-${payload.oppScore}`,
+      });
+
+      if (outcome.pet.fun >= MIN_FUN_THRESHOLD) {
+        alertFlagsRef.current.warnedFun35 = false;
+        setActiveToast((curr) =>
+          curr && curr.title.includes('diversión') ? null : curr
+        );
+      }
+
+      const earnedMoney = outcome.earnedMoney ?? 0;
+      const resultHeading =
+        payload.result === 'win'
+          ? `¡Victoria ${payload.myScore}-${payload.oppScore}!`
+          : payload.result === 'draw'
+            ? `¡Empate ${payload.myScore}-${payload.oppScore}!`
+            : `Buen partido (${payload.myScore}-${payload.oppScore})`;
+
+      issueCommand({
+        type: 'PLAY_REWARD',
+        label: resultHeading,
+        sublabel:
+          outcome.funGain > 0
+            ? `+${outcome.funGain}% Diversión · +${earnedMoney} €`
+            : `+${earnedMoney} € · +${outcome.xpEarned} XP`,
+      });
+
+      if (outcome.leveledUp || outcome.evolved) {
+        handleGrowthEvents(outcome);
+      }
+
+      return {
+        funGain: outcome.funGain,
+        xpEarned: outcome.xpEarned,
+        earnedMoney,
       };
     },
     [issueCommand, handleGrowthEvents, emitTelemetry]
@@ -1355,7 +1472,7 @@ export default function App() {
 
       if (phase === 'PLAYING' && activeModal === 'none') {
         if (e.key === 'j' || e.key === 'J') {
-          openModal('quiz');
+          openModal('play_hub');
           return;
         }
         const idx = Number(e.key) - 1;
@@ -1425,12 +1542,18 @@ export default function App() {
         phase={phase}
         command={command}
         suspended={
+          activeModal === 'play_hub' ||
+          activeModal === 'futsal_match' ||
           activeModal === 'quiz' ||
           activeModal === 'play' ||
           activeModal === 'shop' ||
           activeModal === 'mvp' ||
+          Boolean(juggleSummary) ||
           identityModalOpen
         }
+        triggerJuggleSeq={triggerJuggleSeq}
+        exitJuggleSeq={exitJuggleSeq}
+        onJuggleStateChange={setJuggleState}
         onHeadJuggleFinished={handleHeadJuggleFinished}
         onFoodConsumed={handleFoodConsumed}
       />
@@ -1445,8 +1568,59 @@ export default function App() {
         />
       )}
 
+      {/* Minimalist Full-Court HUD while Head-Juggling */}
+      {phase === 'PLAYING' && juggleState.active && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between pt-[max(0.65rem,env(safe-area-inset-top))] pb-[max(0.65rem,env(safe-area-inset-bottom))] px-3 sm:py-4">
+          <div className="pointer-events-auto flex w-full max-w-md items-center justify-between gap-2">
+            <div className="tactile-panel flex flex-1 items-center justify-between gap-3 rounded-2xl px-3.5 py-2">
+              <div className="flex items-center gap-2">
+                <span className="rounded-lg border border-[#1F242D] bg-[#FACC15] px-2 py-0.5 font-display text-[11px] font-extrabold text-[#1F242D]">
+                  NV. {juggleState.level}
+                </span>
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-[#5B6474]">
+                    Toques
+                  </div>
+                  <div className="font-mono-num text-xl font-extrabold leading-none text-[#1F242D]">
+                    {juggleState.score}
+                  </div>
+                </div>
+              </div>
+
+              <div className="h-7 w-[1.5px] bg-[#1F242D]/10" />
+
+              <div className="text-right">
+                <div className="text-[10px] font-bold uppercase tracking-wide text-[#5B6474]">
+                  Récord
+                </div>
+                <div className="font-mono-num text-base font-extrabold leading-none text-[#573E8C]">
+                  {Math.max(pet.bestHeaders, juggleState.score)}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setExitJuggleSeq((n) => n + 1);
+              }}
+              className="tactile-panel tactile-btn flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-[#1F242D] hover:bg-[#FAF5EC]"
+              aria-label="Salir de toques de cabeza"
+              title="Salir (Esc)"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="rounded-full bg-[#103B5E]/85 px-3.5 py-1 text-center text-[11px] font-semibold text-white/95 shadow-sm backdrop-blur-[2px]">
+            ← → o desliza · Toca/Espacio para saltar · Esquiva zapatillas y conos
+          </div>
+        </div>
+      )}
+
       {/* Active Playing HUD */}
-      {phase !== 'TITLE_MENU' && (
+      {phase !== 'TITLE_MENU' && !juggleState.active && (
         <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(3.75rem,calc(env(safe-area-inset-bottom)+3.25rem))] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:px-4 sm:pt-4 sm:pb-14">
           {/* Top Perimeter Bar — Strictly single row on mobile vertical screens */}
           <div className="flex flex-col gap-1.5">
@@ -1855,30 +2029,19 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => openModal('play')}
+                onClick={() => openModal('play_hub')}
                 className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm ${
-                  activeModal === 'play'
+                  activeModal === 'play_hub' ||
+                  activeModal === 'futsal_match' ||
+                  activeModal === 'play' ||
+                  activeModal === 'quiz'
                     ? 'border-2 border-[#1F242D] bg-[#1E40AF] text-white'
                     : 'border-2 border-[#1F242D] bg-[#2B6CB0] text-white shadow-[0_2px_0_#1F242D] hover:bg-[#1E5AA0]'
                 }`}
-                aria-label="Abrir minijuego táctico Jugar para construir jugadas"
+                aria-label="Abrir modos de juego: Pizarra táctica, Quiz, Partido Futsal y Toques"
               >
                 <Gamepad2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 Jugar
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openModal('quiz')}
-                className={`tactile-btn inline-flex min-h-[38px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors sm:min-h-[44px] sm:gap-1.5 sm:rounded-xl sm:px-4 sm:py-2 sm:text-sm ${
-                  activeModal === 'quiz'
-                    ? 'border-2 border-[#1F242D] bg-[#14532D] text-white'
-                    : 'border-2 border-[#1F242D] bg-[#1E9E63] text-white shadow-[0_2px_0_#1F242D] hover:bg-[#178854]'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span className="sm:hidden">Quiz</span>
-                <span className="hidden sm:inline">Quiz (+€)</span>
               </button>
 
               <button
@@ -1900,6 +2063,65 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {activeModal === 'play_hub' && (
+        <PlayHubModal
+          fun={pet.fun}
+          hunger={pet.hunger}
+          money={pet.money}
+          quizStreak={pet.quizStreak}
+          bestHeaders={pet.bestHeaders}
+          playsCompleted={pet.playsCompleted}
+          mood={mood}
+          sprites={sprites}
+          onSelectMode={(mode: PlayHubModeId) => {
+            if (mode === 'play_builder') {
+              openModal('play');
+            } else if (mode === 'quiz') {
+              openModal('quiz');
+            } else if (mode === 'futsal_match') {
+              openModal('futsal_match');
+            } else {
+              soundEngine.playUiClick();
+              setActiveModal('none');
+              setFoodTrayOpen(false);
+              setTriggerJuggleSeq((n) => n + 1);
+            }
+          }}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'futsal_match' && (
+        <FutsalMatchModal
+          teamName={username || getCharacterById(pet.equippedCharacter).name}
+          ballSkin={pet.equippedBall}
+          extraPlayerNames={mvpState?.summary.voterNames ?? []}
+          initialRoomCode={activeMatchRoom}
+          onMatchFinished={handleFutsalMatchFinished}
+          onClose={() => {
+            setActiveMatchRoom(null);
+            setActiveModal('none');
+          }}
+        />
+      )}
+
+      {juggleSummary && (
+        <HeadJuggleSummaryModal
+          summary={juggleSummary}
+          currentHunger={pet.hunger}
+          onBack={() => {
+            soundEngine.playUiClick();
+            setJuggleSummary(null);
+          }}
+          onRestart={() => {
+            soundEngine.playUiClick();
+            setJuggleSummary(null);
+            setFoodTrayOpen(false);
+            setTriggerJuggleSeq((n) => n + 1);
+          }}
+        />
+      )}
+
       {activeModal === 'play' && (
         <PlayBuilderModal
           fun={pet.fun}

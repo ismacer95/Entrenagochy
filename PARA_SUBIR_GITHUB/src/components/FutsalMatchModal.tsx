@@ -1,0 +1,213 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Award, Trophy, X } from 'lucide-react';
+import {
+  fetchKnownPlayerNames,
+  getKnownLocalPlayerNames,
+} from '../game/devTelemetry';
+import { BallSkinId } from '../game/types';
+
+export interface FutsalMatchResultPayload {
+  mode: 'ai' | 'online' | string;
+  result: 'win' | 'draw' | 'loss';
+  myScore: number;
+  oppScore: number;
+  myName: string;
+  oppName: string;
+}
+
+export interface FutsalMatchRewardFeedback {
+  funGain: number;
+  xpEarned: number;
+  earnedMoney: number;
+}
+
+interface FutsalMatchModalProps {
+  teamName: string;
+  ballSkin: BallSkinId;
+  extraPlayerNames?: string[];
+  initialRoomCode?: string | null;
+  onMatchFinished: (
+    payload: FutsalMatchResultPayload
+  ) => FutsalMatchRewardFeedback;
+  onClose: () => void;
+}
+
+const LOCAL_TEAM_COLOR = '#573E8C'; // Local siempre morado
+
+const RESULT_BADGE: Record<
+  FutsalMatchResultPayload['result'],
+  { label: string; className: string }
+> = {
+  win: { label: 'Victoria', className: 'bg-[#1E9E63] text-white' },
+  draw: { label: 'Empate', className: 'bg-[#FACC15] text-[#1F242D]' },
+  loss: { label: 'Derrota', className: 'bg-[#E85D3F] text-white' },
+};
+
+export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
+  teamName,
+  ballSkin,
+  extraPlayerNames = [],
+  initialRoomCode = null,
+  onMatchFinished,
+  onClose,
+}) => {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [lastRewardText, setLastRewardText] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<
+    FutsalMatchResultPayload['result'] | null
+  >(null);
+  const [playersList, setPlayersList] = useState<string[]>(() =>
+    getKnownLocalPlayerNames(teamName, extraPlayerNames)
+  );
+
+  const iframeSrc = useMemo(() => {
+    const initialPlayers = getKnownLocalPlayerNames(teamName, extraPlayerNames);
+    const qs = new URLSearchParams({
+      name: teamName.slice(0, 14) || 'Isma',
+      color: LOCAL_TEAM_COLOR,
+      ball: ballSkin || 'ball_classic',
+      players: initialPlayers.join(','),
+    });
+    if (initialRoomCode) {
+      qs.set('room', initialRoomCode);
+    }
+    return `/partido-futsal/index.html?${qs.toString()}`;
+    // Keep iframe URL fixed for the lifetime of this open modal
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const syncProfileToIframe = (players = playersList) => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      {
+        type: 'ENTRENAGOCHY_INIT_PROFILE',
+        name: teamName.slice(0, 14) || 'Isma',
+        color: LOCAL_TEAM_COLOR,
+        ballSkin: ballSkin || 'ball_classic',
+        players,
+      },
+      window.location.origin
+    );
+  };
+
+  useEffect(() => {
+    let active = true;
+    fetchKnownPlayerNames(teamName, extraPlayerNames).then((names) => {
+      if (!active) return;
+      setPlayersList(names);
+      syncProfileToIframe(names);
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      const data = ev.data as
+        | ({ type?: string } & Partial<FutsalMatchResultPayload>)
+        | null;
+      if (!data || data.type !== 'ENTRENAGOCHY_MATCH_RESULT') return;
+
+      const normalizedResult: FutsalMatchResultPayload['result'] =
+        data.result === 'win' || data.result === 'loss' ? data.result : 'draw';
+
+      const reward = onMatchFinished({
+        mode: String(data.mode || 'ai'),
+        result: normalizedResult,
+        myScore: Number(data.myScore) || 0,
+        oppScore: Number(data.oppScore) || 0,
+        myName: String(data.myName || teamName || 'Isma'),
+        oppName: String(data.oppName || 'Rival'),
+      });
+
+      setLastResult(normalizedResult);
+      setLastRewardText(
+        reward.funGain > 0
+          ? `+${reward.funGain}% Div · +${reward.earnedMoney}€ · +${reward.xpEarned} XP`
+          : `+${reward.earnedMoney}€ · +${reward.xpEarned} XP`
+      );
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onMatchFinished, onClose, teamName]);
+
+  const badge = lastResult ? RESULT_BADGE[lastResult] : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#1F242D]/70 p-0 backdrop-blur-[2px] sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="futsal-match-modal-title"
+      onClick={onClose}
+    >
+      <div
+        className="tactile-panel flex h-[100dvh] w-full max-w-2xl flex-col overflow-hidden rounded-none sm:h-[92dvh] sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Bar */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1F242D]/15 bg-[#103B5E] px-3.5 py-2.5 text-white sm:px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/25 bg-[#573E8C]">
+              <Trophy className="h-4 w-4 text-white" />
+            </div>
+            <div className="min-w-0">
+              <h2
+                id="futsal-match-modal-title"
+                className="font-display truncate text-sm font-bold sm:text-base"
+              >
+                Partido Futsal
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {badge && lastRewardText && (
+              <span
+                className={`font-mono-num hidden items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold sm:inline-flex ${badge.className}`}
+              >
+                <Award className="h-3.5 w-3.5" />
+                {badge.label}: {lastRewardText}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20"
+              aria-label="Cerrar Partido Futsal"
+            >
+              <span className="hidden sm:inline">Salir</span>
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Embedded Futsal 40x20 Match */}
+        <iframe
+          ref={iframeRef}
+          src={iframeSrc}
+          title="Partido Futsal 40×20"
+          onLoad={() => syncProfileToIframe(playersList)}
+          className="h-full w-full flex-1 border-0 bg-[#103B5E]"
+        />
+      </div>
+    </div>
+  );
+};

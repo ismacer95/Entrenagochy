@@ -834,3 +834,58 @@ export async function requestDevExport(
     data: buildLocalOfflineExport(currentUsername, currentStats),
   };
 }
+
+function mergePlayerIdLists(...lists: Array<string[] | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    if (!list) continue;
+    for (const raw of list) {
+      const clean = (raw || '').trim().slice(0, 28);
+      if (clean.length < 2) continue;
+      const norm = clean.toLowerCase();
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function getKnownLocalPlayerNames(
+  currentUsername: string,
+  extraNames: string[] = []
+): string[] {
+  const store = loadLocalTelemetryStore();
+  const localNamed = Object.values(store.users)
+    .filter((u) => u.isNamed && u.displayName)
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+    .map((u) => u.displayName);
+  const roster = CHARACTER_CATALOG.map((c) => c.name);
+  return mergePlayerIdLists(localNamed, extraNames, [currentUsername], roster);
+}
+
+export async function fetchKnownPlayerNames(
+  currentUsername: string,
+  extraNames: string[] = []
+): Promise<string[]> {
+  let cloudPlayers: string[] = [];
+  try {
+    const res = await fetch('/.netlify/functions/players-list', {
+      cache: 'no-store',
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const data = (await res.json()) as { ok?: boolean; players?: string[] };
+      if (data.ok && Array.isArray(data.players)) {
+        cloudPlayers = data.players;
+      }
+    }
+  } catch {
+    // Offline fallback uses local + roster names
+  }
+  return mergePlayerIdLists(
+    cloudPlayers,
+    getKnownLocalPlayerNames(currentUsername, extraNames)
+  );
+}
