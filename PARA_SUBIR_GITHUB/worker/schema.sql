@@ -48,3 +48,16 @@ CREATE TABLE IF NOT EXISTS telemetry_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_telemetry_logs_ts ON telemetry_logs (timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS player_saves (
+  user_key TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  schema_version INTEGER NOT NULL DEFAULT 1,
+  level INTEGER NOT NULL DEFAULT 1,
+  money INTEGER NOT NULL DEFAULT 15,
+  total_xp INTEGER NOT NULL DEFAULT 0,
+  save_json TEXT NOT NULL,
+  device_id TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);

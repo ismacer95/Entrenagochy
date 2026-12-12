@@ -75,8 +75,14 @@ import {
 } from './game/notifications';
 import {
   clearSavedGame,
+  fetchCloudSave,
+  hasMeaningfulProgress,
   loadSavedGame,
+  pushCloudSave,
+  restoreLocalQuizDeck,
   saveGameBundle,
+  SavedGameBundle,
+  shouldPreferCloudSave,
 } from './game/persistence';
 import {
   applyFeedAction,
@@ -124,14 +130,7 @@ export default function App() {
     () => initialSave?.pet ?? INITIAL_PET_STATE()
   );
   const [hasSavedProgress, setHasSavedProgress] = useState<boolean>(() =>
-    Boolean(
-      initialSave &&
-        (initialSave.pet.aliveSec > 2 ||
-          initialSave.pet.mealsFed > 0 ||
-          initialSave.pet.questionsRight > 0 ||
-          initialSave.pet.bestHeaders > 0 ||
-          initialSave.pet.playsCompleted > 0)
-    )
+    Boolean(initialSave && hasMeaningfulProgress(initialSave.pet))
   );
   const [sprites, setSprites] = useState<SpriteSet | null>(null);
 
@@ -184,11 +183,16 @@ export default function App() {
   const commandSeqRef = useRef(1);
   const lastPrankIdxRef = useRef(-1);
   const lastTelemetrySyncRef = useRef(0);
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const cloudSyncSeqRef = useRef(0);
+  const lastCloudSyncedUserRef = useRef<string>('');
   const toastTimerRef = useRef<number | null>(null);
   const petRef = useRef<PetState>(pet);
   petRef.current = pet;
   const alertsRef = useRef<AlertItem[]>(alerts);
   alertsRef.current = alerts;
+  const usernameRef = useRef<string>(username);
+  usernameRef.current = username;
   const notifsConfigRef = useRef({
     browserNotifsEnabled,
     soundAlertsEnabled,
@@ -307,6 +311,101 @@ export default function App() {
     },
     [browserNotifsEnabled, soundAlertsEnabled, sprites]
   );
+
+  const buildCurrentBundle = useCallback(
+    (): SavedGameBundle => ({
+      pet: petRef.current,
+      alerts: alertsRef.current,
+      browserNotifsEnabled: notifsConfigRef.current.browserNotifsEnabled,
+      soundAlertsEnabled: notifsConfigRef.current.soundAlertsEnabled,
+      simSpeed: notifsConfigRef.current.simSpeed,
+    }),
+    []
+  );
+
+  const applySavedBundle = useCallback(
+    (bundle: SavedGameBundle, quizDeck?: unknown) => {
+      petRef.current = bundle.pet;
+      setPet(bundle.pet);
+      alertsRef.current = bundle.alerts;
+      setAlerts(bundle.alerts);
+      setBrowserNotifsEnabled(bundle.browserNotifsEnabled);
+      setSoundAlertsEnabled(bundle.soundAlertsEnabled);
+      setSimSpeed(bundle.simSpeed);
+      setHasSavedProgress(hasMeaningfulProgress(bundle.pet));
+      alertFlagsRef.current = {
+        warned45: bundle.pet.hunger < 45,
+        warned25: bundle.pet.hunger < 25,
+        warned10: bundle.pet.hunger < 10,
+        warnedFun35: bundle.pet.fun < MIN_FUN_THRESHOLD,
+        lastCriticalReminderAt: 0,
+      };
+      saveGameBundle(bundle);
+      if (quizDeck) {
+        restoreLocalQuizDeck(quizDeck);
+      }
+    },
+    []
+  );
+
+  const syncWithCloudSave = useCallback(
+    async (
+      targetUsername: string,
+      options?: { isIdentityChange?: boolean }
+    ) => {
+      const cleaned = targetUsername.trim();
+      if (cleaned.length < 2) return;
+
+      const seq = ++cloudSyncSeqRef.current;
+      const localBundle = loadSavedGame() ?? buildCurrentBundle();
+      const cloudRes = await fetchCloudSave(cleaned);
+      if (seq !== cloudSyncSeqRef.current || !cloudRes.ok) return;
+
+      if (cloudRes.found && cloudRes.bundle) {
+        if (
+          shouldPreferCloudSave(
+            localBundle,
+            cloudRes.bundle,
+            cloudRes.updatedAt ?? 0,
+            options
+          )
+        ) {
+          applySavedBundle(cloudRes.bundle, cloudRes.quizDeck);
+          if (hasMeaningfulProgress(cloudRes.bundle.pet)) {
+            pushAlert(
+              'Progreso recuperado de la nube',
+              `Nivel ${cloudRes.bundle.pet.level} · ${cloudRes.bundle.pet.money} € cargados para ${cleaned}.`,
+              'info',
+              { sendBrowser: false, playSound: false }
+            );
+          }
+          return;
+        }
+      }
+
+      if (hasMeaningfulProgress(localBundle.pet)) {
+        const pushRes = await pushCloudSave(cleaned, localBundle, {
+          deviceId: getOrCreateDeviceId(),
+        });
+        if (
+          seq === cloudSyncSeqRef.current &&
+          pushRes.preservedExisting &&
+          pushRes.restoredBundle
+        ) {
+          applySavedBundle(pushRes.restoredBundle, pushRes.restoredQuizDeck);
+        }
+      }
+    },
+    [applySavedBundle, buildCurrentBundle, pushAlert]
+  );
+
+  useEffect(() => {
+    const cleaned = username.trim();
+    if (cleaned.length < 2) return;
+    if (lastCloudSyncedUserRef.current === cleaned) return;
+    lastCloudSyncedUserRef.current = cleaned;
+    void syncWithCloudSave(cleaned);
+  }, [username, syncWithCloudSave]);
 
   const emitTelemetry = useCallback(
     (
@@ -551,30 +650,58 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Persist progress
+  // Persist progress (localStorage immediately + debounced Cloudflare D1 sync)
   useEffect(() => {
     if (phase === 'TITLE_MENU') return;
-    saveGameBundle({
+    const bundle: SavedGameBundle = {
       pet,
       alerts,
       browserNotifsEnabled,
       soundAlertsEnabled,
       simSpeed,
-    });
-    setHasSavedProgress(true);
+    };
+    saveGameBundle(bundle);
+    setHasSavedProgress(hasMeaningfulProgress(pet));
     const now = Date.now();
     if (now - lastTelemetrySyncRef.current >= 20000) {
       lastTelemetrySyncRef.current = now;
       emitTelemetry('stats_sync', pet);
     }
+
+    const activeUser = username.trim();
+    if (activeUser.length >= 2) {
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+      cloudSaveTimerRef.current = window.setTimeout(() => {
+        void pushCloudSave(activeUser, buildCurrentBundle(), {
+          deviceId: getOrCreateDeviceId(),
+        }).then((res) => {
+          if (res.preservedExisting && res.restoredBundle) {
+            applySavedBundle(res.restoredBundle, res.restoredQuizDeck);
+          }
+        });
+      }, 3000);
+    }
+
+    return () => {
+      if (cloudSaveTimerRef.current) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+    };
   }, [
     pet.level,
+    pet.xp,
+    pet.totalXp,
     pet.money,
     pet.mealsFed,
+    pet.petsGiven,
     pet.questionsRight,
+    pet.questionsWrong,
     pet.bestHeaders,
     pet.playsCompleted,
     pet.pranksPulled,
+    pet.evolutionCount,
     pet.ownedItems.length,
     pet.equippedCharacter,
     pet.equippedHead,
@@ -587,7 +714,10 @@ export default function App() {
     soundAlertsEnabled,
     simSpeed,
     phase,
+    username,
     emitTelemetry,
+    buildCurrentBundle,
+    applySavedBundle,
   ]);
 
   useEffect(() => {
@@ -628,13 +758,27 @@ export default function App() {
   const handleSaveUsername = useCallback(
     (name: string) => {
       soundEngine.playUiClick();
+      const prevUsername = usernameRef.current.trim();
       const saved = saveUsername(name);
+      if (
+        prevUsername.length >= 2 &&
+        prevUsername !== saved &&
+        hasMeaningfulProgress(petRef.current)
+      ) {
+        void pushCloudSave(prevUsername, buildCurrentBundle(), {
+          deviceId: getOrCreateDeviceId(),
+        });
+      }
+      lastCloudSyncedUserRef.current = saved;
       setUsername(saved);
       setIdentityModalOpen(false);
       refreshMvpState(saved);
       emitTelemetry('identify', petRef.current, { savedName: saved }, saved);
+      void syncWithCloudSave(saved, {
+        isIdentityChange: Boolean(prevUsername && prevUsername !== saved),
+      });
     },
-    [refreshMvpState, emitTelemetry]
+    [refreshMvpState, emitTelemetry, syncWithCloudSave, buildCurrentBundle]
   );
 
   const handleOpenMvpModal = useCallback(() => {
@@ -680,19 +824,27 @@ export default function App() {
     [username, emitTelemetry]
   );
 
-  // Flush localStorage immediately when mobile browser backgrounds or closes the tab/PWA
+  // Flush localStorage & cloud save immediately when mobile browser backgrounds or closes the tab/PWA
   useEffect(() => {
     const flushSave = () => {
       pingPushHeartbeat();
       const cfg = notifsConfigRef.current;
       if (cfg.phase === 'TITLE_MENU') return;
-      saveGameBundle({
+      const bundle: SavedGameBundle = {
         pet: petRef.current,
         alerts: alertsRef.current,
         browserNotifsEnabled: cfg.browserNotifsEnabled,
         soundAlertsEnabled: cfg.soundAlertsEnabled,
         simSpeed: cfg.simSpeed,
-      });
+      };
+      saveGameBundle(bundle);
+      const activeUser = usernameRef.current.trim();
+      if (activeUser.length >= 2) {
+        void pushCloudSave(activeUser, bundle, {
+          deviceId: getOrCreateDeviceId(),
+          keepalive: true,
+        });
+      }
     };
 
     const onVisibilityChange = () => {
@@ -1032,6 +1184,23 @@ export default function App() {
     setPhase('PLAYING');
     issueCommand({ type: 'PET', label: '¡A calentar al 40×20!' });
     emitTelemetry('reset', fresh);
+    const activeUser = usernameRef.current.trim();
+    if (activeUser.length >= 2) {
+      void pushCloudSave(
+        activeUser,
+        {
+          pet: fresh,
+          alerts: [],
+          browserNotifsEnabled: notifsConfigRef.current.browserNotifsEnabled,
+          soundAlertsEnabled: notifsConfigRef.current.soundAlertsEnabled,
+          simSpeed: notifsConfigRef.current.simSpeed,
+        },
+        {
+          deviceId: getOrCreateDeviceId(),
+          forceReset: true,
+        }
+      );
+    }
   }, [issueCommand, emitTelemetry]);
 
   const handleToggleMute = useCallback(() => {

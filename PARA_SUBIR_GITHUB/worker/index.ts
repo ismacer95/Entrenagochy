@@ -9,6 +9,7 @@ import {
   handlePushUnsubscribe,
   runScheduledReminders,
 } from './push';
+import { handlePlayerSave } from './save';
 
 function extractRouteName(pathname: string): string | null {
   const prefixes = ['/.netlify/functions/', '/api/'];
@@ -45,6 +46,8 @@ export default {
           return handleDevTelemetry(request, env.DB);
         case 'dev-export':
           return handleDevExport(request, env);
+        case 'player-save':
+          return handlePlayerSave(request, env.DB);
         default:
           return jsonResponse({ error: 'Endpoint not found' }, 404);
       }

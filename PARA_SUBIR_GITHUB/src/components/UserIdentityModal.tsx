@@ -52,7 +52,7 @@ export const UserIdentityModal: React.FC<UserIdentityModalProps> = ({
                 {allowCancel ? 'Cambiar nombre' : '¡Identifícate!'}
               </h2>
               <p className="text-xs text-[#5B6474]">
-                Solo un nombre simple para el equipo y el MVP
+                Guarda tu progreso, dinero y voto MVP en la nube
               </p>
             </div>
           </div>
@@ -96,7 +96,7 @@ export const UserIdentityModal: React.FC<UserIdentityModalProps> = ({
               </p>
             )}
             <p className="mt-1.5 text-[11px] leading-snug text-[#5B6474]">
-              Se guardará en este dispositivo para registrar tu voto del MVP semanal.
+              Usa siempre el mismo nombre: tu nivel, dinero, compras y voto MVP se guardan en la nube para no perderlos aunque actualicemos el juego o cambies de móvil.
             </p>
           </div>
 
