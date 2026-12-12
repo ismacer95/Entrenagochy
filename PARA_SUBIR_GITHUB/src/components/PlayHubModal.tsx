@@ -46,8 +46,8 @@ const GAME_MODES: PlayHubModeDef[] = [
     id: 'play_builder',
     title: 'Pizarra táctica',
     description:
-      'Construye las jugadas 40×20 del equipo paso a paso y corrige movimientos y pases.',
-    rewardBadge: '+Diversión · +XP · +€',
+      'Construye las jugadas 40×20 del equipo paso a paso (10€ sin fallos, 8€ con 1, 6€ con 2).',
+    rewardBadge: '+Diversión · Hasta +10€',
     accentBg: 'bg-[#EEF5FC] hover:bg-[#E1EEFB]',
     accentBorder: 'border-[#2B6CB0]/30 hover:border-[#2B6CB0]',
     iconBg: 'bg-[#2B6CB0] text-white',
@@ -66,8 +66,8 @@ const GAME_MODES: PlayHubModeDef[] = [
     id: 'futsal_match',
     title: 'Partido Futsal 40×20',
     description:
-      'Juega 5v5 local contra la IA o reta online a otro jugador con enlace directo.',
-    rewardBadge: 'Local · Online',
+      'Juega 5v5 gratis contra la IA o reta online apostando 20€ (doblas si ganas).',
+    rewardBadge: 'IA Gratis · Online 20€',
     accentBg: 'bg-[#FFF3EE] hover:bg-[#FFE6DC]',
     accentBorder: 'border-[#E85D3F]/35 hover:border-[#E85D3F]',
     iconBg: 'bg-[#E85D3F] text-white',
@@ -129,6 +129,9 @@ export const PlayHubModal: React.FC<PlayHubModalProps> = ({
     }
     if (id === 'quiz' && quizStreak > 0) {
       return `Racha actual: ${quizStreak}`;
+    }
+    if (id === 'futsal_match' && money < 20) {
+      return 'Modo IA gratis · Online requiere 20€ (Quiz o Pizarra)';
     }
     if (id === 'head_juggle') {
       if (lowEnergyForJuggle) return 'Necesitas ≥15% de energía para saltar';

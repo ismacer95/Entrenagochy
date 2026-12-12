@@ -24,8 +24,10 @@ export interface FutsalMatchRewardFeedback {
 interface FutsalMatchModalProps {
   teamName: string;
   ballSkin: BallSkinId;
+  money: number;
   extraPlayerNames?: string[];
   initialRoomCode?: string | null;
+  onOnlineMatchStarted: () => { ok: boolean; money: number };
   onMatchFinished: (
     payload: FutsalMatchResultPayload
   ) => FutsalMatchRewardFeedback;
@@ -46,13 +48,16 @@ const RESULT_BADGE: Record<
 export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
   teamName,
   ballSkin,
+  money,
   extraPlayerNames = [],
   initialRoomCode = null,
+  onOnlineMatchStarted,
   onMatchFinished,
   onClose,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const modalBoxRef = useRef<HTMLDivElement | null>(null);
+  const latestMoneyRef = useRef<number>(money);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [lastRewardText, setLastRewardText] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<
@@ -62,6 +67,8 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
     getKnownLocalPlayerNames(teamName, extraPlayerNames)
   );
 
+  latestMoneyRef.current = money;
+
   const iframeSrc = useMemo(() => {
     const initialPlayers = getKnownLocalPlayerNames(teamName, extraPlayerNames);
     const qs = new URLSearchParams({
@@ -69,6 +76,7 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
       color: LOCAL_TEAM_COLOR,
       ball: ballSkin || 'ball_classic',
       players: initialPlayers.join(','),
+      money: String(Math.max(0, Math.floor(money))),
     });
     if (initialRoomCode) {
       qs.set('room', initialRoomCode);
@@ -78,7 +86,7 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const syncProfileToIframe = (players = playersList) => {
+  const syncProfileToIframe = (players = playersList, walletMoney = latestMoneyRef.current) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     win.postMessage(
@@ -88,10 +96,23 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
         color: LOCAL_TEAM_COLOR,
         ballSkin: ballSkin || 'ball_classic',
         players,
+        money: Math.max(0, Math.floor(walletMoney)),
       },
       window.location.origin
     );
   };
+
+  useEffect(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    win.postMessage(
+      {
+        type: 'ENTRENAGOCHY_WAGER_SYNC',
+        money: Math.max(0, Math.floor(money)),
+      },
+      window.location.origin
+    );
+  }, [money]);
 
   useEffect(() => {
     let active = true;
@@ -155,6 +176,22 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
         return;
       }
 
+      if (data.type === 'ENTRENAGOCHY_MATCH_STARTED') {
+        if (data.mode === 'online') {
+          const res = onOnlineMatchStarted();
+          latestMoneyRef.current = res.money;
+          iframeRef.current?.contentWindow?.postMessage(
+            {
+              type: 'ENTRENAGOCHY_WAGER_SYNC',
+              ok: res.ok,
+              money: Math.max(0, Math.floor(res.money)),
+            },
+            window.location.origin
+          );
+        }
+        return;
+      }
+
       if (data.type !== 'ENTRENAGOCHY_MATCH_RESULT') return;
 
       const normalizedResult: FutsalMatchResultPayload['result'] =
@@ -170,10 +207,12 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
       });
 
       setLastResult(normalizedResult);
+      const moneyLabel =
+        reward.earnedMoney > 0 ? `+${reward.earnedMoney}€` : '0€';
       setLastRewardText(
         reward.funGain > 0
-          ? `+${reward.funGain}% Div · +${reward.earnedMoney}€ · +${reward.xpEarned} XP`
-          : `+${reward.earnedMoney}€ · +${reward.xpEarned} XP`
+          ? `+${reward.funGain}% Div · ${moneyLabel} · +${reward.xpEarned} XP`
+          : `${moneyLabel} · +${reward.xpEarned} XP`
       );
     };
 
@@ -192,7 +231,7 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
-  }, [onMatchFinished, onClose, teamName]);
+  }, [onMatchFinished, onOnlineMatchStarted, onClose, teamName]);
 
   const badge = lastResult ? RESULT_BADGE[lastResult] : null;
 
@@ -231,6 +270,10 @@ export const FutsalMatchModal: React.FC<FutsalMatchModalProps> = ({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              <span className="font-mono-num inline-flex items-center rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-[11px] font-bold text-white/95">
+                {Math.max(0, Math.floor(money))}€ · Online 20€
+              </span>
+
               {badge && lastRewardText && (
                 <span
                   className={`font-mono-num hidden items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold sm:inline-flex ${badge.className}`}

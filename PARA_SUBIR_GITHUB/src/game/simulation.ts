@@ -212,18 +212,20 @@ export function applyQuizCorrect(
   return applyXpAndEvolution(updatedBase, question.rewardXp, totalReward);
 }
 
+export const MATCH_WAGER_EUR = 20;
+
 export function applyPlayCompletedReward(
   pet: PetState,
-  opts: { stepsCount: number; hadMistakes: boolean }
+  opts: { stepsCount: number; hadMistakes: boolean; mistakesCount?: number }
 ): StepOutcome & { funGain: number; xpEarned: number } {
-  const baseFunGain = opts.hadMistakes
-    ? 28
-    : Math.min(40, 32 + Math.floor(opts.stepsCount / 2));
+  const mistakes = opts.mistakesCount ?? (opts.hadMistakes ? 1 : 0);
+  const baseFunGain =
+    mistakes > 0 ? 28 : Math.min(40, 32 + Math.floor(opts.stepsCount / 2));
   const nextFun = Math.min(100, pet.fun + baseFunGain);
   const funGain = Math.max(0, Math.round(nextFun - pet.fun));
-  const bonusMoney = opts.hadMistakes ? 4 : 6;
-  const xpEarned = 16 + (opts.hadMistakes ? 0 : 6);
-  const nextAnger = Math.max(0, pet.anger - (opts.hadMistakes ? 14 : 22));
+  const bonusMoney = mistakes <= 0 ? 10 : mistakes === 1 ? 8 : 6;
+  const xpEarned = 16 + (mistakes <= 0 ? 6 : 0);
+  const nextAnger = Math.max(0, pet.anger - (mistakes > 0 ? 14 : 22));
 
   const updatedBase: PetState = {
     ...pet,
@@ -282,20 +284,49 @@ export function applyHeadJuggleReward(
   };
 }
 
-const MATCH_REWARD_BY_RESULT: Record<
+const MATCH_ONLINE_REWARD_BY_RESULT: Record<
   'win' | 'draw' | 'loss',
   { funGain: number; money: number; xp: number; angerDrop: number }
 > = {
-  win: { funGain: 30, money: 12, xp: 28, angerDrop: 24 },
-  draw: { funGain: 22, money: 7, xp: 18, angerDrop: 16 },
-  loss: { funGain: 15, money: 4, xp: 12, angerDrop: 10 },
+  win: { funGain: 30, money: 40, xp: 28, angerDrop: 24 },
+  draw: { funGain: 22, money: 20, xp: 18, angerDrop: 16 },
+  loss: { funGain: 15, money: 0, xp: 12, angerDrop: 10 },
 };
+
+const MATCH_AI_REWARD_BY_RESULT: Record<
+  'win' | 'draw' | 'loss',
+  { funGain: number; money: number; xp: number; angerDrop: number }
+> = {
+  win: { funGain: 26, money: 12, xp: 22, angerDrop: 20 },
+  draw: { funGain: 18, money: 7, xp: 15, angerDrop: 14 },
+  loss: { funGain: 12, money: 4, xp: 10, angerDrop: 8 },
+};
+
+export function applyFutsalMatchWagerStart(pet: PetState): {
+  ok: boolean;
+  pet: PetState;
+} {
+  if (pet.money < MATCH_WAGER_EUR) {
+    return { ok: false, pet };
+  }
+  return {
+    ok: true,
+    pet: {
+      ...pet,
+      money: pet.money - MATCH_WAGER_EUR,
+    },
+  };
+}
 
 export function applyFutsalMatchReward(
   pet: PetState,
-  result: 'win' | 'draw' | 'loss'
+  result: 'win' | 'draw' | 'loss',
+  isOnlineWager = false
 ): StepOutcome & { funGain: number; xpEarned: number } {
-  const cfg = MATCH_REWARD_BY_RESULT[result] ?? MATCH_REWARD_BY_RESULT.draw;
+  const table = isOnlineWager
+    ? MATCH_ONLINE_REWARD_BY_RESULT
+    : MATCH_AI_REWARD_BY_RESULT;
+  const cfg = table[result] ?? table.draw;
   const nextFun = Math.min(100, pet.fun + cfg.funGain);
   const funGain = Math.max(0, Math.round(nextFun - pet.fun));
 

@@ -96,11 +96,13 @@ import {
 import {
   applyFeedAction,
   applyFutsalMatchReward,
+  applyFutsalMatchWagerStart,
   applyHeadJuggleReward,
   applyPlayCompletedReward,
   applyPrankAction,
   applyQuizCorrect,
   applyQuizWrong,
+  MATCH_WAGER_EUR,
   tickPetSimulation,
 } from './game/simulation';
 import { loadCharacterSprites } from './game/spriteExtractor';
@@ -1070,6 +1072,7 @@ export default function App() {
       const outcome = applyPlayCompletedReward(petRef.current, {
         stepsCount: summary.stepsCount,
         hadMistakes: summary.hadMistakes,
+        mistakesCount: summary.mistakesCount,
       });
       petRef.current = outcome.pet;
       setPet(outcome.pet);
@@ -1109,14 +1112,38 @@ export default function App() {
     [issueCommand, handleGrowthEvents, emitTelemetry]
   );
 
+  // Embedded Partido Futsal 40x20 online wager start (-20€)
+  const handleFutsalMatchStarted = useCallback(() => {
+    const wagerOutcome = applyFutsalMatchWagerStart(petRef.current);
+    if (!wagerOutcome.ok) {
+      soundEngine.playWrongBuzzer();
+      pushAlert(
+        `Necesitas ${MATCH_WAGER_EUR} € para el partido online`,
+        `Tienes ${petRef.current.money} €. Responde preguntas en el Quiz o completa jugadas en la Pizarra para reunir ${MATCH_WAGER_EUR} €.`,
+        'info',
+        { sendBrowser: false, playSound: false }
+      );
+      return { ok: false, money: petRef.current.money };
+    }
+    petRef.current = wagerOutcome.pet;
+    setPet(wagerOutcome.pet);
+    return { ok: true, money: wagerOutcome.pet.money };
+  }, [pushAlert]);
+
   // Embedded Partido Futsal 40x20 completion reward
   const handleFutsalMatchFinished = useCallback(
     (payload: FutsalMatchResultPayload) => {
-      const outcome = applyFutsalMatchReward(petRef.current, payload.result);
+      const isOnlineWager = payload.mode === 'online';
+      const outcome = applyFutsalMatchReward(
+        petRef.current,
+        payload.result,
+        isOnlineWager
+      );
       petRef.current = outcome.pet;
       setPet(outcome.pet);
       emitTelemetry('play_completed', outcome.pet, {
         mode: 'futsal_match',
+        matchType: isOnlineWager ? 'online_wager' : 'ai_free',
         result: payload.result,
         score: `${payload.myScore}-${payload.oppScore}`,
       });
@@ -1136,13 +1163,21 @@ export default function App() {
             ? `¡Empate ${payload.myScore}-${payload.oppScore}!`
             : `Buen partido (${payload.myScore}-${payload.oppScore})`;
 
+      const moneyText = isOnlineWager
+        ? payload.result === 'win'
+          ? `+${earnedMoney} € (+${earnedMoney - MATCH_WAGER_EUR} € neto)`
+          : payload.result === 'draw'
+            ? `Recuperas ${earnedMoney} €`
+            : `Apuesta -${MATCH_WAGER_EUR} €`
+        : `+${earnedMoney} €`;
+
       issueCommand({
         type: 'PLAY_REWARD',
         label: resultHeading,
         sublabel:
           outcome.funGain > 0
-            ? `+${outcome.funGain}% Diversión · +${earnedMoney} €`
-            : `+${earnedMoney} € · +${outcome.xpEarned} XP`,
+            ? `+${outcome.funGain}% Diversión · ${moneyText}`
+            : `${moneyText} · +${outcome.xpEarned} XP`,
       });
 
       if (outcome.leveledUp || outcome.evolved) {
@@ -2095,8 +2130,10 @@ export default function App() {
         <FutsalMatchModal
           teamName={username || getCharacterById(pet.equippedCharacter).name}
           ballSkin={pet.equippedBall}
+          money={pet.money}
           extraPlayerNames={mvpState?.summary.voterNames ?? []}
           initialRoomCode={activeMatchRoom}
+          onOnlineMatchStarted={handleFutsalMatchStarted}
           onMatchFinished={handleFutsalMatchFinished}
           onClose={() => {
             setActiveMatchRoom(null);

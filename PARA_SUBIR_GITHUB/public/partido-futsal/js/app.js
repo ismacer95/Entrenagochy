@@ -21,6 +21,7 @@ const LOCAL_COLOR = '#573E8C'; // Morado fijo para el equipo local
 const RIVAL_COLOR = '#DC2626'; // Rojo por defecto para el rival
 const FIXED_DURATION_SEC = 120;
 const FIXED_GOAL_LIMIT = 3;
+const ONLINE_WAGER_EUR = 20;
 const DEFAULT_ROSTER_IDS = [
   'Nuria',
   'Valentina',
@@ -89,6 +90,39 @@ let activeTab = 'ai';
 let aiDifficulty = 'normal';
 let mode = null; // 'ai' | 'online'
 let localEngine = null;
+let walletMoney = params.has('money')
+  ? Math.max(0, Math.floor(Number(params.get('money')) || 0))
+  : null;
+let onlineWagerChargedForMatch = false;
+
+function hasEnoughForOnlineWager() {
+  return walletMoney === null || walletMoney >= ONLINE_WAGER_EUR;
+}
+
+function refreshOnlineWagerUI() {
+  const hintEl = document.getElementById('online-wager-hint');
+  const createBtn = document.getElementById('btn-create-link');
+  if (walletMoney === null) {
+    if (hintEl) hintEl.classList.add('hidden');
+    if (createBtn) createBtn.disabled = false;
+    return;
+  }
+  const canAfford = hasEnoughForOnlineWager();
+  if (hintEl) {
+    hintEl.textContent = `Apuesta por partido: ${ONLINE_WAGER_EUR} € · Saldo: ${walletMoney} €`;
+    hintEl.classList.remove('hidden');
+  }
+  if (createBtn) {
+    createBtn.disabled = !canAfford;
+  }
+  if (!canAfford && activeTab === 'online') {
+    showMenuError(
+      `Necesitas ${ONLINE_WAGER_EUR} € para jugar online (tienes ${walletMoney} €). Consíguelos en Quiz o Pizarra.`
+    );
+  } else if (canAfford) {
+    hideMenuError();
+  }
+}
 
 // P2P 1v1 session state (BroadcastChannel local + WebRTC/Netlify signaling)
 let p2pSession = null;
@@ -203,6 +237,13 @@ function initProfileUI() {
   // Listen to optional parent postMessage profile sync from Entrenagochy
   window.addEventListener('message', (ev) => {
     if (!ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'ENTRENAGOCHY_WAGER_SYNC') {
+      if (typeof ev.data.money === 'number' && Number.isFinite(ev.data.money)) {
+        walletMoney = Math.max(0, Math.floor(ev.data.money));
+        refreshOnlineWagerUI();
+      }
+      return;
+    }
     if (ev.data.type === 'ENTRENAGOCHY_INIT_PROFILE') {
       if (ev.data.name) {
         profile.name = String(ev.data.name).slice(0, 14);
@@ -211,11 +252,15 @@ function initProfileUI() {
       if (ev.data.ballSkin && BALL_SKINS[ev.data.ballSkin]) {
         profile.ballSkin = ev.data.ballSkin;
       }
+      if (typeof ev.data.money === 'number' && Number.isFinite(ev.data.money)) {
+        walletMoney = Math.max(0, Math.floor(ev.data.money));
+      }
       if (Array.isArray(ev.data.players) && ev.data.players.length > 0) {
         knownPlayers = mergeUniquePlayers(ev.data.players, DEFAULT_ROSTER_IDS);
       }
       populateRivalOptions();
       saveProfile();
+      refreshOnlineWagerUI();
       if (p2pSession && mode === 'online') {
         if (p2pSession.isHost && p2pSession.host) {
           p2pSession.host.name = profile.name;
@@ -277,6 +322,11 @@ function switchTab(tab) {
   tabOnline.classList.toggle('active', tab === 'online');
   panelAi.classList.toggle('hidden', tab !== 'ai');
   panelOnline.classList.toggle('hidden', tab !== 'online');
+  if (tab === 'online') {
+    refreshOnlineWagerUI();
+  } else {
+    hideMenuError();
+  }
 }
 
 tabAi.addEventListener('click', () => { soundEngine.unlock(); soundEngine.playUiClick(); switchTab('ai'); });
@@ -706,9 +756,18 @@ function attachRoomWebSocket(session, role, participant) {
 }
 
 async function createInviteRoom() {
+  if (!hasEnoughForOnlineWager()) {
+    switchTab('online');
+    showMenuError(
+      `Necesitas ${ONLINE_WAGER_EUR} € para apostar en el partido online (tienes ${walletMoney} €). Consíguelos en Quiz o Pizarra.`
+    );
+    return;
+  }
+
   cleanupPeerSession();
   saveProfile();
   hideMenuError();
+  onlineWagerChargedForMatch = false;
 
   const code = generateRoomCode();
   const hostInfo = {
@@ -774,9 +833,17 @@ async function joinOnlineRoomByCode(rawCode) {
   const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   if (!code) return;
 
+  if (!hasEnoughForOnlineWager()) {
+    abortJoinWithError(
+      `Necesitas ${ONLINE_WAGER_EUR} € para aceptar la apuesta del partido online (tienes ${walletMoney} €). Consíguelos en Quiz o Pizarra.`
+    );
+    return;
+  }
+
   cleanupPeerSession();
   saveProfile();
   hideMenuError();
+  onlineWagerChargedForMatch = false;
 
   const guestInfo = {
     name: profile.name,
@@ -864,6 +931,11 @@ document.getElementById('btn-ready').addEventListener('click', () => {
   soundEngine.unlock();
   soundEngine.playUiClick();
   if (!p2pSession) return;
+  if (!hasEnoughForOnlineWager()) {
+    document.getElementById('lobby-title').textContent =
+      `Necesitas ${ONLINE_WAGER_EUR} € para empezar (tienes ${walletMoney} €)`;
+    return;
+  }
   if (p2pSession.isHost) {
     p2pSession.ready.p1 = true;
     syncLobbyFromHost();
@@ -896,6 +968,7 @@ function exitToMenu() {
   selectedPlayerId = null;
   matchRecorded = false;
   waitingForRematch = false;
+  onlineWagerChargedForMatch = false;
   drag.active = false;
   ballTrail = [];
 
@@ -926,6 +999,13 @@ document.getElementById('btn-rematch').addEventListener('click', () => {
     waitingForRematch = false;
     localEngine.rematch();
   } else if (mode === 'online' && p2pSession) {
+    if (!hasEnoughForOnlineWager()) {
+      const notice = document.getElementById('rematch-notice');
+      notice.textContent = `Necesitas ${ONLINE_WAGER_EUR} € para pedir la revancha online (tienes ${walletMoney} €).`;
+      notice.classList.remove('hidden');
+      summaryModal.classList.remove('hidden');
+      return;
+    }
     waitingForRematch = true;
     inviteLinkBox.classList.add('hidden');
     if (p2pSession.isHost) {
@@ -1065,6 +1145,23 @@ function onStateReceived(state) {
       btnReady.disabled = !bothIn || Boolean(state.playersReady[myTeam]);
       btnReady.textContent = state.playersReady[myTeam] ? 'Esperando rival…' : '¡Listo!';
     } else if (state.status === 'playing') {
+      if (!onlineWagerChargedForMatch) {
+        onlineWagerChargedForMatch = true;
+        if (walletMoney !== null) {
+          walletMoney = Math.max(0, walletMoney - ONLINE_WAGER_EUR);
+          refreshOnlineWagerUI();
+        }
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage(
+              { type: 'ENTRENAGOCHY_MATCH_STARTED', mode: 'online', wager: ONLINE_WAGER_EUR },
+              '*'
+            );
+          }
+        } catch {
+          // ignore
+        }
+      }
       matchRecorded = false;
       waitingForRematch = false;
       lobbyScreen.classList.add('hidden');
@@ -1084,6 +1181,7 @@ function onStateReceived(state) {
   // End of match
   if (state.status === 'ended' && !matchRecorded && myTeam) {
     matchRecorded = true;
+    onlineWagerChargedForMatch = false;
     recordAndShowSummary(state);
   }
 
@@ -1529,6 +1627,7 @@ function resize() {
 
 window.addEventListener('resize', resize);
 initProfileUI();
+refreshOnlineWagerUI();
 renderHistory();
 resize();
 requestAnimationFrame(render);
