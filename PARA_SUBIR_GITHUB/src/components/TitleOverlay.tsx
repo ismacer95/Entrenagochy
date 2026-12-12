@@ -122,8 +122,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
 
         <p className="rounded-lg bg-[#103B5E]/80 px-3 py-1 text-center text-[11px] font-medium text-white/95 sm:text-xs">
-          Toca el balón para dar toques
-          <span className="hidden sm:inline"> · J Quiz · 1–5 Comida</span>
+          Pulsa Jugar para elegir minijuego
+          <span className="hidden sm:inline"> · J Jugar · 1–5 Comida</span>
         </p>
       </div>
     </div>

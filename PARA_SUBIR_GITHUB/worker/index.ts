@@ -1,7 +1,10 @@
 import { handleDevExport, handleDevTelemetry } from './dev';
 import { Env, jsonResponse } from './env';
 import { handleMatchSignal, handlePlayersList } from './match';
+import { MatchRoomDO } from './matchRoom';
 import { handleMvpState, handleMvpVote } from './mvp';
+
+export { MatchRoomDO };
 import {
   handlePushConfig,
   handlePushHeartbeat,
@@ -53,6 +56,19 @@ export default {
           return handlePlayersList(env.DB);
         case 'match-signal':
           return handleMatchSignal(request, env.DB);
+        case 'match-ws': {
+          const code = String(url.searchParams.get('code') || '')
+            .trim()
+            .toUpperCase()
+            .replace(/[^A-Z0-9]/g, '')
+            .slice(0, 8);
+          if (!code) {
+            return jsonResponse({ ok: false, error: 'Falta código de sala.' }, 400);
+          }
+          const id = env.MATCH_ROOMS.idFromName(code);
+          const stub = env.MATCH_ROOMS.get(id);
+          return stub.fetch(request);
+        }
         default:
           return jsonResponse({ error: 'Endpoint not found' }, 404);
       }

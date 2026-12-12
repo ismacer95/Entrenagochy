@@ -867,7 +867,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
     sim.juggleScore = 0;
     sim.juggleLastTier = 0;
     sim.juggleHazards = [];
-    sim.juggleSpawnTimer = 1.0;
+    sim.juggleSpawnTimer = 2.2;
     sim.jugglePetX = Math.max(fullPetSize * 0.5, Math.min(w - fullPetSize * 0.5, sim.petCenterScreen.x));
     sim.jugglePetVx = 0;
     sim.jugglePointerX = sim.jugglePetX;
@@ -1750,8 +1750,8 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
             sim.juggleHitCd = Math.max(0, sim.juggleHitCd - dt);
 
             const ballR = Math.min(23, Math.max(17, petSizeEst * 0.14));
-            const difficultyTier = Math.min(7, Math.floor(sim.juggleScore / 5));
-            const gravity = 760 + difficultyTier * 54;
+            const difficultyTier = Math.min(6, Math.floor(sim.juggleScore / 10));
+            const gravity = 700 + difficultyTier * 36;
 
             sim.juggleBallVy += gravity * dt;
             sim.juggleBallX += sim.juggleBallVx * dt;
@@ -1789,7 +1789,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
               sim.juggleHitCd = 0.14;
               sim.juggleScore += 1;
 
-              const newTier = Math.min(7, Math.floor(sim.juggleScore / 5));
+              const newTier = Math.min(6, Math.floor(sim.juggleScore / 10));
               propsRef.current.onJuggleStateChange?.({
                 active: true,
                 score: sim.juggleScore,
@@ -1815,11 +1815,11 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
 
               const offsetNorm = Math.max(-1, Math.min(1, dx / headHitR));
               const basePopVy = -(
-                Math.min(760, Math.max(545, h * 0.78)) +
-                Math.min(130, newTier * 18)
+                Math.min(730, Math.max(525, h * 0.74)) +
+                Math.min(90, newTier * 14)
               );
               sim.juggleBallVy = isPower ? basePopVy * 1.08 : basePopVy;
-              sim.juggleBallVx = offsetNorm * (285 + newTier * 14) + sim.jugglePetVx * 0.22;
+              sim.juggleBallVx = offsetNorm * (245 + newTier * 12) + sim.jugglePetVx * 0.2;
               sim.juggleBallSpin = (sim.juggleBallVx / 48) * (isPower ? 1.35 : 1);
 
               sim.juggleBallSquash = 0.76;
@@ -1869,12 +1869,16 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
               });
             }
 
-            // Falling shoes & cones to dodge (starts after score >= 2, scales with difficultyTier)
-            if (sim.juggleScore >= 2) {
+            // Falling shoes & cones to dodge (gradual intro from score >= 6, capped simultaneous count)
+            if (sim.juggleScore >= 6) {
               sim.juggleSpawnTimer -= dt;
-              if (sim.juggleSpawnTimer <= 0) {
-                const spawnInterval = Math.max(0.54, 1.85 - difficultyTier * 0.21);
-                sim.juggleSpawnTimer = spawnInterval * (0.85 + Math.random() * 0.3);
+              const maxSimultaneousHazards = Math.min(3, 1 + Math.floor(difficultyTier / 2));
+              if (
+                sim.juggleSpawnTimer <= 0 &&
+                sim.juggleHazards.length < maxSimultaneousHazards
+              ) {
+                const spawnInterval = Math.max(1.35, 3.1 - difficultyTier * 0.26);
+                sim.juggleSpawnTimer = spawnInterval * (0.9 + Math.random() * 0.25);
 
                 const spawnHazard = (forcedX?: number) => {
                   const kind: 'cone' | 'shoe' = Math.random() < 0.5 ? 'shoe' : 'cone';
@@ -1883,28 +1887,32 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
                     forcedX !== undefined
                       ? Math.max(pad, Math.min(w - pad, forcedX))
                       : pad + Math.random() * Math.max(40, w - pad * 2);
-                  const fallSpd = 185 + difficultyTier * 42 + Math.random() * 48;
+                  const fallSpd = 135 + difficultyTier * 24 + Math.random() * 28;
                   sim.juggleHazards.push({
                     kind,
                     x: spawnX,
                     baseX: spawnX,
                     y: -28,
                     vy: fallSpd,
-                    rot: (Math.random() - 0.5) * 0.6,
-                    vRot: kind === 'shoe' ? (Math.random() > 0.5 ? 2.8 : -2.8) : (Math.random() - 0.5) * 1.4,
-                    scale: Math.min(1.12, Math.max(0.86, w / 460)),
-                    swayAmp: kind === 'shoe' && difficultyTier >= 1 ? 18 + difficultyTier * 4 : 0,
-                    swayFreq: 2.6 + Math.random() * 1.2,
+                    rot: (Math.random() - 0.5) * 0.5,
+                    vRot: kind === 'shoe' ? (Math.random() > 0.5 ? 2.1 : -2.1) : (Math.random() - 0.5) * 1.1,
+                    scale: Math.min(1.08, Math.max(0.84, w / 460)),
+                    swayAmp: kind === 'shoe' && difficultyTier >= 3 ? 12 + difficultyTier * 2 : 0,
+                    swayFreq: 2.2 + Math.random() * 0.9,
                     swayPhase: Math.random() * Math.PI * 2,
-                    hitR: kind === 'shoe' ? 14 : 13,
+                    hitR: kind === 'shoe' ? 12 : 11,
                   });
                 };
 
                 spawnHazard();
-                // From tier 2+, occasionally drop a second spaced obstacle leaving a wide safe lane
-                if (difficultyTier >= 2 && Math.random() < Math.min(0.55, 0.2 + difficultyTier * 0.06)) {
+                // From tier 4+ (40+ toques), occasionally drop a spaced second obstacle
+                if (
+                  difficultyTier >= 4 &&
+                  sim.juggleHazards.length < maxSimultaneousHazards &&
+                  Math.random() < Math.min(0.25, 0.1 + (difficultyTier - 4) * 0.06)
+                ) {
                   const lastH = sim.juggleHazards[sim.juggleHazards.length - 1];
-                  const offset = (lastH.baseX < w * 0.5 ? 1 : -1) * Math.max(120, w * 0.34);
+                  const offset = (lastH.baseX < w * 0.5 ? 1 : -1) * Math.max(130, w * 0.36);
                   spawnHazard(lastH.baseX + offset);
                 }
               }
@@ -1912,7 +1920,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
 
             // Update falling hazards & check coach collision
             let hitHazardKind: 'cone' | 'shoe' | null = null;
-            const coachBodyR = petSizeEst * 0.32;
+            const coachBodyR = petSizeEst * 0.26;
             const coachBodyY = groundYEst - petSizeEst * 0.46 + sim.jumpY;
 
             for (let i = sim.juggleHazards.length - 1; i >= 0; i--) {
@@ -2364,39 +2372,6 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
         ctx.rotate(sim.juggleBallRot);
         drawStyledFutsalBall(ctx, 0, 0, ballR, equippedBall);
         ctx.restore();
-      } else {
-        // Resting interactive futsal ball inviting the player to start head-juggling
-        const { x: bx, y: by } = sim.idleBallScreen;
-        const pulse = 1 + Math.sin(sim.time * 4) * 0.08;
-
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-        ctx.beginPath();
-        ctx.ellipse(bx, by + 15, 16, 5.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (phase === 'PLAYING' && mood !== 'muerto') {
-          ctx.save();
-          ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(bx, by, 21 * pulse, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        drawStyledFutsalBall(ctx, bx, by, 16, equippedBall);
-
-        if (phase === 'PLAYING' && mood !== 'muerto') {
-          ctx.save();
-          ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#FFFDF9';
-          ctx.strokeStyle = '#103B5E';
-          ctx.lineWidth = 3;
-          ctx.strokeText('Toques', bx, by + 30);
-          ctx.fillText('Toques', bx, by + 30);
-          ctx.restore();
-        }
       }
 
       // Flying foods & pranks
@@ -2534,25 +2509,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       return;
     }
 
-    // Check click on the resting futsal ball OR on Entrenagochy -> start live head juggling!
-    const distPet = Math.hypot(
-      px - sim.petCenterScreen.x,
-      py - sim.petCenterScreen.y
-    );
-    const distBall = Math.hypot(
-      px - sim.idleBallScreen.x,
-      py - sim.idleBallScreen.y
-    );
-
-    if (
-      distBall <= sim.idleBallScreen.r * 1.9 ||
-      distPet <= sim.petCenterScreen.r * 1.15
-    ) {
-      beginHeadJuggle();
-      return;
-    }
-
-    // 3. Otherwise, move Entrenagochy across the court toward the tapped spot
+    // Move Entrenagochy across the court toward the tapped spot
     const stageW = Math.min(480, rect.width * 0.64);
     const roamSpan = Math.max(40, stageW * 0.34);
     const rel = (px - rect.width * 0.5) / roamSpan;
@@ -2567,7 +2524,7 @@ export const GymCanvas: React.FC<GymCanvasProps> = ({
       onPointerMove={handlePointerMove}
       onPointerDown={handlePointerDown}
       className="block h-full w-full cursor-pointer select-none touch-none"
-      aria-label="Pista de fútbol sala interactiva de Entrenagochy con toques de cabeza"
+      aria-label="Pista de fútbol sala interactiva de Entrenagochy"
     />
   );
 };

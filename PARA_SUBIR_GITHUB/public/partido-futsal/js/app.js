@@ -216,6 +216,19 @@ function initProfileUI() {
       }
       populateRivalOptions();
       saveProfile();
+      if (p2pSession && mode === 'online') {
+        if (p2pSession.isHost && p2pSession.host) {
+          p2pSession.host.name = profile.name;
+          p2pSession.host.ballSkin = profile.ballSkin;
+          if (!localEngine) syncLobbyFromHost();
+        } else if (!p2pSession.isHost && p2pSession.guest) {
+          p2pSession.guest.name = profile.name;
+          p2pSession.guest.ballSkin = profile.ballSkin;
+          if (p2pSession.connected) {
+            sendPeerMessage({ type: 'hello', guest: p2pSession.guest });
+          }
+        }
+      }
     }
   });
 }
@@ -319,7 +332,7 @@ document.getElementById('btn-start-ai').addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------
-// P2P Online 1v1 (BroadcastChannel local + WebRTC + Netlify signaling)
+// Online 1v1 (Cloudflare Durable Object WebSocket + BroadcastChannel local)
 // ---------------------------------------------------------------------------
 
 function buildInviteUrl(code) {
@@ -334,6 +347,18 @@ function buildInviteUrl(code) {
   return `${baseOrigin}/?matchRoom=${encodeURIComponent(code)}`;
 }
 
+function buildMatchWsUrl(code, role, participant) {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const qs = new URLSearchParams({
+    code,
+    role,
+    name: participant.name || 'Jugador',
+    formation: participant.formation || '1-2-1',
+    ballSkin: participant.ballSkin || 'ball_classic'
+  });
+  return `${proto}//${window.location.host}/api/match-ws?${qs.toString()}`;
+}
+
 function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
@@ -341,25 +366,6 @@ function generateRoomCode() {
     code += chars[Math.floor(Math.random() * chars.length)];
   }
   return code;
-}
-
-function waitForIceComplete(pc, timeoutMs = 1100) {
-  return new Promise((resolve) => {
-    if (pc.iceGatheringState === 'complete') {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(cleanup, timeoutMs);
-    function onState() {
-      if (pc.iceGatheringState === 'complete') cleanup();
-    }
-    function cleanup() {
-      clearTimeout(timer);
-      pc.removeEventListener('icegatheringstatechange', onState);
-      resolve();
-    }
-    pc.addEventListener('icegatheringstatechange', onState);
-  });
 }
 
 function showMenuError(msg) {
@@ -403,31 +409,46 @@ function buildLobbyStateSnapshot(sess) {
     timeRemaining: FIXED_DURATION_SEC,
     isOut: false,
     isGoal: false,
-    statusMsg: sess.connected ? 'Pulsa ¡Listo! para empezar' : 'Esperando al rival…'
+    statusMsg: sess.connected
+      ? 'Pulsa ¡Listo! para empezar'
+      : (sess.isHost ? 'Esperando al rival…' : `Conectando a la sala ${sess.code}…`)
   };
 }
 
 function cleanupPeerSession() {
   if (!p2pSession) return;
-  if (p2pSession.pollTimer) clearInterval(p2pSession.pollTimer);
+  if (p2pSession.pingTimer) clearInterval(p2pSession.pingTimer);
+  if (p2pSession.connectFailTimer) clearTimeout(p2pSession.connectFailTimer);
+  if (p2pSession.ws) {
+    const wsToClose = p2pSession.ws;
+    p2pSession.ws = null;
+    wsToClose.onopen = null;
+    wsToClose.onmessage = null;
+    wsToClose.onclose = null;
+    wsToClose.onerror = null;
+    try { wsToClose.close(1000, 'Session closed'); } catch {}
+  }
   try { p2pSession.bc?.close(); } catch {}
-  try { p2pSession.dc?.close(); } catch {}
-  try { p2pSession.pc?.close(); } catch {}
   p2pSession = null;
 }
 
 function sendPeerMessage(msg) {
   if (!p2pSession) return;
   const serialized = JSON.stringify(msg);
-  if (p2pSession.dc && p2pSession.dc.readyState === 'open') {
-    try {
-      p2pSession.dc.send(serialized);
+  if (p2pSession.ws) {
+    if (p2pSession.ws.readyState === WebSocket.OPEN) {
+      try {
+        p2pSession.ws.send(serialized);
+        return;
+      } catch {
+        // fall through to local channel if available
+      }
+    } else if (p2pSession.ws.readyState === WebSocket.CONNECTING) {
+      p2pSession.pendingMsgs.push(serialized);
       return;
-    } catch {
-      // fall back to BroadcastChannel if available
     }
   }
-  if (p2pSession.bc) {
+  if (p2pSession.bc && (p2pSession.bcConnected || msg.type === 'bc_join_req' || msg.type === 'bc_join_ack')) {
     try {
       p2pSession.bc.postMessage(msg);
     } catch {
@@ -449,15 +470,12 @@ function syncLobbyFromHost() {
 
 function startHostedOnlineMatch() {
   if (!p2pSession || !p2pSession.isHost) return;
-  if (p2pSession.pollTimer) {
-    clearInterval(p2pSession.pollTimer);
-    p2pSession.pollTimer = null;
-  }
 
   matchRecorded = false;
   waitingForRematch = false;
   lastProcessedEventSeq = 0;
   selectedPlayerId = null;
+  p2pSession.ready = { p1: false, p2: false };
 
   let lastSentAt = 0;
   let lastSentSeq = 0;
@@ -482,7 +500,7 @@ function startHostedOnlineMatch() {
       state.isGoal ||
       state.status === 'ended';
 
-    if (important || now - lastSentAt >= 32) {
+    if (important || now - lastSentAt >= 42) {
       lastSentAt = now;
       lastSentSeq = state.eventSeq;
       lastSentStatus = state.status;
@@ -495,13 +513,42 @@ function startHostedOnlineMatch() {
   resize();
 }
 
+function abortJoinWithError(errorMsg) {
+  cleanupPeerSession();
+  mode = null;
+  myTeam = null;
+  myRoomCode = null;
+  gameState = null;
+  lobbyScreen.classList.add('hidden');
+  summaryModal.classList.add('hidden');
+  btnExitMatch.classList.add('hidden');
+  controlsHint.classList.add('hidden');
+  mainMenu.classList.remove('hidden');
+  switchTab('online');
+  showMenuError(errorMsg);
+}
+
 function handlePeerMessage(msg) {
   if (!msg || typeof msg !== 'object' || !p2pSession) return;
+  if (msg.type === 'pong') return;
+
+  if (msg.type === 'room_error') {
+    abortJoinWithError(msg.error || 'No se pudo entrar a la sala.');
+    return;
+  }
 
   if (p2pSession.isHost) {
-    if (msg.type === 'bc_join_req' && msg.guest) {
+    if (msg.type === 'ws_welcome') {
+      if (msg.guest) {
+        p2pSession.guest = msg.guest;
+        p2pSession.connected = true;
+        p2pSession.ready.p2 = false;
+        syncLobbyFromHost();
+      }
+    } else if (msg.type === 'bc_join_req' && msg.guest) {
       p2pSession.guest = msg.guest;
       p2pSession.connected = true;
+      p2pSession.bcConnected = true;
       p2pSession.ready.p2 = false;
       sendPeerMessage({ type: 'bc_join_ack', host: p2pSession.host });
       syncLobbyFromHost();
@@ -509,14 +556,16 @@ function handlePeerMessage(msg) {
       p2pSession.guest = msg.guest;
       p2pSession.connected = true;
       syncLobbyFromHost();
-    } else if (msg.type === 'setReady') {
+    } else if (msg.type === 'setReady' || msg.type === 'rematch_req') {
       p2pSession.ready.p2 = true;
       if (localEngine && gameState?.status === 'ended') {
-        const notice = document.getElementById('rematch-notice');
-        notice.textContent = `${p2pSession.guest?.name || 'El rival'} quiere jugar la revancha`;
-        notice.classList.remove('hidden');
-        if (waitingForRematch) {
+        sendPeerMessage({ type: 'rematch_sync', ready: p2pSession.ready });
+        if (waitingForRematch || p2pSession.ready.p1) {
           startHostedOnlineMatch();
+        } else {
+          const notice = document.getElementById('rematch-notice');
+          notice.textContent = `${p2pSession.guest?.name || 'El rival'} quiere jugar la revancha`;
+          notice.classList.remove('hidden');
         }
       } else {
         syncLobbyFromHost();
@@ -534,51 +583,126 @@ function handlePeerMessage(msg) {
         localEngine = null;
       }
       p2pSession.connected = false;
+      p2pSession.bcConnected = false;
       p2pSession.guest = null;
       p2pSession.ready = { p1: false, p2: false };
+      waitingForRematch = false;
+      inviteLinkBox.classList.remove('hidden');
       syncLobbyFromHost();
     }
   } else {
     // Guest side
-    if (msg.type === 'bc_join_ack' && msg.host) {
+    if (msg.type === 'ws_joined' && msg.host) {
+      if (p2pSession.connectFailTimer) {
+        clearTimeout(p2pSession.connectFailTimer);
+        p2pSession.connectFailTimer = null;
+      }
+      p2pSession.host = msg.host;
+      p2pSession.connected = true;
+      const lobbySnap = buildLobbyStateSnapshot(p2pSession);
+      onStateReceived(lobbySnap);
+      sendPeerMessage({ type: 'hello', guest: p2pSession.guest });
+    } else if (msg.type === 'bc_join_ack' && msg.host) {
+      if (p2pSession.connectFailTimer) {
+        clearTimeout(p2pSession.connectFailTimer);
+        p2pSession.connectFailTimer = null;
+      }
       p2pSession.host = msg.host;
       p2pSession.connected = true;
       p2pSession.bcConnected = true;
       const lobbySnap = buildLobbyStateSnapshot(p2pSession);
       onStateReceived(lobbySnap);
     } else if (msg.type === 'state' && msg.state) {
+      if (p2pSession.connectFailTimer) {
+        clearTimeout(p2pSession.connectFailTimer);
+        p2pSession.connectFailTimer = null;
+      }
       p2pSession.connected = true;
-      if (msg.state.status === 'playing' && waitingForRematch) {
-        waitingForRematch = false;
+      if (msg.state.teamInfo?.p1?.name) {
+        p2pSession.host.name = msg.state.teamInfo.p1.name;
+      }
+      if (msg.state.playersReady) {
+        p2pSession.ready = { ...msg.state.playersReady };
+      }
+      if (msg.state.status === 'playing') {
+        p2pSession.ready = { p1: false, p2: false };
+        if (waitingForRematch) waitingForRematch = false;
       }
       onStateReceived(msg.state);
+    } else if (msg.type === 'rematch_sync' && msg.ready) {
+      p2pSession.ready = { ...msg.ready };
+      if (!waitingForRematch && msg.ready.p1) {
+        const notice = document.getElementById('rematch-notice');
+        notice.textContent = `${p2pSession.host?.name || 'El rival'} quiere jugar la revancha`;
+        notice.classList.remove('hidden');
+      } else if (waitingForRematch) {
+        const rematchSnap = buildLobbyStateSnapshot(p2pSession);
+        rematchSnap.status = 'ended';
+        onStateReceived(rematchSnap);
+      }
     } else if (msg.type === 'leave') {
-      alert('El anfitrión salió de la sala.');
-      exitToMenu();
+      abortJoinWithError('El anfitrión salió de la sala.');
     }
   }
 }
 
-function attachDataChannel(dc) {
-  if (!p2pSession) return;
-  p2pSession.dc = dc;
-  dc.onopen = () => {
-    if (!p2pSession) return;
-    p2pSession.connected = true;
-    if (p2pSession.isHost) {
-      syncLobbyFromHost();
-    } else {
-      sendPeerMessage({ type: 'hello', guest: p2pSession.guest });
-    }
-  };
-  dc.onmessage = (ev) => {
-    try {
-      const parsed = JSON.parse(ev.data);
-      handlePeerMessage(parsed);
-    } catch {
-      // ignore malformed messages
-    }
-  };
+function attachRoomWebSocket(session, role, participant) {
+  if (typeof WebSocket !== 'function') return;
+  try {
+    const ws = new WebSocket(buildMatchWsUrl(session.code, role, participant));
+    session.ws = ws;
+
+    ws.onopen = () => {
+      if (p2pSession !== session) return;
+      while (session.pendingMsgs.length > 0 && ws.readyState === WebSocket.OPEN) {
+        const raw = session.pendingMsgs.shift();
+        try { ws.send(raw); } catch {}
+      }
+      if (session.pingTimer) clearInterval(session.pingTimer);
+      session.pingTimer = setInterval(() => {
+        if (p2pSession !== session || ws.readyState !== WebSocket.OPEN) return;
+        try { ws.send(JSON.stringify({ type: 'ping' })); } catch {}
+      }, 20000);
+    };
+
+    ws.onmessage = (ev) => {
+      if (p2pSession !== session) return;
+      try {
+        const parsed = JSON.parse(ev.data);
+        handlePeerMessage(parsed);
+      } catch {
+        // ignore malformed frames
+      }
+    };
+
+    ws.onclose = (ev) => {
+      if (p2pSession !== session) return;
+      if (session.pingTimer) {
+        clearInterval(session.pingTimer);
+        session.pingTimer = null;
+      }
+      // If guest failed to connect via WS (and isn't connected locally via BroadcastChannel)
+      if (!session.isHost && !session.connected && !session.bcConnected) {
+        if (ev.code === 4004) {
+          abortJoinWithError('La sala ya no existe o el anfitrión salió.');
+        } else if (ev.code === 4003) {
+          abortJoinWithError('La sala ya está completa (2/2).');
+        } else if (!session.connectFailTimer) {
+          session.connectFailTimer = setTimeout(() => {
+            if (p2pSession === session && !session.connected && !session.bcConnected) {
+              abortJoinWithError('No se pudo conectar a la sala. Pide un nuevo enlace.');
+            }
+          }, 900);
+        }
+      }
+    };
+
+    ws.onerror = () => {
+      // Handled gracefully by onclose fallback
+    };
+  } catch {
+    // Local offline preview without WS still works via BroadcastChannel
+  }
 }
 
 async function createInviteRoom() {
@@ -611,13 +735,15 @@ async function createInviteRoom() {
     code,
     isHost: true,
     connected: false,
+    bcConnected: false,
     ready: { p1: false, p2: false },
     host: hostInfo,
     guest: null,
     bc,
-    pc: null,
-    dc: null,
-    pollTimer: null
+    ws: null,
+    pingTimer: null,
+    connectFailTimer: null,
+    pendingMsgs: []
   };
 
   if (bc) {
@@ -640,56 +766,12 @@ async function createInviteRoom() {
   btnExitMatch.classList.remove('hidden');
   onStateReceived(buildLobbyStateSnapshot(p2pSession));
 
-  // Also publish WebRTC offer to Netlify Blobs signaling (for cross-device play)
-  try {
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-    });
-    p2pSession.pc = pc;
-    const dc = pc.createDataChannel('futsal', { ordered: true });
-    attachDataChannel(dc);
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await waitForIceComplete(pc, 1100);
-
-    const res = await fetch('/.netlify/functions/match-signal', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        action: 'create',
-        code,
-        host: { ...hostInfo, sdp: pc.localDescription }
-      })
-    });
-
-    if (res.ok && p2pSession && p2pSession.code === code) {
-      p2pSession.pollTimer = setInterval(async () => {
-        if (!p2pSession || !p2pSession.pc || p2pSession.dc?.readyState === 'open') return;
-        try {
-          const pollRes = await fetch(`/.netlify/functions/match-signal?code=${encodeURIComponent(code)}`, {
-            cache: 'no-store'
-          });
-          if (!pollRes.ok) return;
-          const data = await pollRes.json();
-          if (data?.room?.guest?.sdp && p2pSession?.pc && !p2pSession.pc.currentRemoteDescription) {
-            p2pSession.guest = data.room.guest;
-            p2pSession.connected = true;
-            await p2pSession.pc.setRemoteDescription(new RTCSessionDescription(data.room.guest.sdp));
-            syncLobbyFromHost();
-          }
-        } catch {
-          // ignore transient poll errors
-        }
-      }, 900);
-    }
-  } catch {
-    // WebRTC / Netlify offline fallback still works via BroadcastChannel locally
-  }
+  // Connect persistent real-time WebSocket to Cloudflare Durable Object room
+  attachRoomWebSocket(p2pSession, 'host', hostInfo);
 }
 
 async function joinOnlineRoomByCode(rawCode) {
-  const code = String(rawCode || '').trim().toUpperCase();
+  const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   if (!code) return;
 
   cleanupPeerSession();
@@ -722,12 +804,13 @@ async function joinOnlineRoomByCode(rawCode) {
     connected: false,
     bcConnected: false,
     ready: { p1: false, p2: false },
-    host: { name: 'ANFITRIÓN', formation: '1-2-1', ballSkin: profile.ballSkin },
+    host: { name: 'CONECTANDO…', formation: '1-2-1', ballSkin: profile.ballSkin },
     guest: guestInfo,
     bc,
-    pc: null,
-    dc: null,
-    pollTimer: null
+    ws: null,
+    pingTimer: null,
+    connectFailTimer: null,
+    pendingMsgs: []
   };
 
   if (bc) {
@@ -741,46 +824,21 @@ async function joinOnlineRoomByCode(rawCode) {
   btnExitMatch.classList.remove('hidden');
   onStateReceived(buildLobbyStateSnapshot(p2pSession));
 
-  // 1) Try immediate same-browser BroadcastChannel handshake
+  // 1) Try immediate same-browser BroadcastChannel handshake (for local 2-tab dev preview)
   if (bc) {
     bc.postMessage({ type: 'bc_join_req', guest: guestInfo });
   }
 
-  // 2) Try Netlify WebRTC signaling if room is on another device
-  try {
-    const res = await fetch(`/.netlify/functions/match-signal?code=${encodeURIComponent(code)}`, {
-      cache: 'no-store'
-    });
-    const ct = res.headers.get('content-type') || '';
-    if (res.ok && ct.includes('application/json') && !p2pSession?.bcConnected) {
-      const data = await res.json();
-      if (data?.ok && data.room?.host?.sdp && p2pSession) {
-        p2pSession.host = data.room.host;
-        const pc = new RTCPeerConnection({
-          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-        });
-        p2pSession.pc = pc;
-        pc.ondatachannel = (ev) => attachDataChannel(ev.channel);
+  // 2) Connect real-time WebSocket to Cloudflare Durable Object room (works across any mobile/Wi-Fi network)
+  attachRoomWebSocket(p2pSession, 'guest', guestInfo);
 
-        await pc.setRemoteDescription(new RTCSessionDescription(data.room.host.sdp));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        await waitForIceComplete(pc, 1100);
-
-        await fetch('/.netlify/functions/match-signal', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            action: 'join',
-            code,
-            guest: { ...guestInfo, sdp: pc.localDescription }
-          })
-        });
-      }
+  // Safety timeout if neither WS nor BroadcastChannel responds
+  const sessRef = p2pSession;
+  sessRef.connectFailTimer = setTimeout(() => {
+    if (p2pSession === sessRef && !sessRef.connected && !sessRef.bcConnected) {
+      abortJoinWithError('No se encontró la sala o tardó demasiado en responder. Pide un nuevo enlace.');
     }
-  } catch {
-    // In local offline preview without Netlify Functions, BroadcastChannel handles connection
-  }
+  }, 8000);
 }
 
 document.getElementById('btn-create-link').addEventListener('click', () => {
@@ -869,18 +927,25 @@ document.getElementById('btn-rematch').addEventListener('click', () => {
     localEngine.rematch();
   } else if (mode === 'online' && p2pSession) {
     waitingForRematch = true;
+    inviteLinkBox.classList.add('hidden');
     if (p2pSession.isHost) {
       p2pSession.ready.p1 = true;
-      lobbyScreen.classList.remove('hidden');
+      sendPeerMessage({ type: 'rematch_sync', ready: p2pSession.ready });
       if (p2pSession.ready.p2) {
         startHostedOnlineMatch();
       } else {
-        onStateReceived(buildLobbyStateSnapshot(p2pSession));
+        lobbyScreen.classList.remove('hidden');
+        const rematchSnap = buildLobbyStateSnapshot(p2pSession);
+        rematchSnap.status = 'ended';
+        onStateReceived(rematchSnap);
       }
     } else {
       p2pSession.ready.p2 = true;
       lobbyScreen.classList.remove('hidden');
-      sendPeerMessage({ type: 'setReady' });
+      sendPeerMessage({ type: 'rematch_req' });
+      const rematchSnap = buildLobbyStateSnapshot(p2pSession);
+      rematchSnap.status = 'ended';
+      onStateReceived(rematchSnap);
     }
   }
 });
@@ -1142,7 +1207,7 @@ function recordAndShowSummary(state) {
     <div class="stats-val-l">${myStats.saves}</div><div class="stats-label">Paradas</div><div class="stats-val-r">${oppStats.saves}</div>
   `;
 
-  document.getElementById('btn-rematch').textContent = mode === 'online' ? 'Pedir revancha' : 'Jugar revancha';
+  document.getElementById('btn-rematch').textContent = mode === 'online' ? 'Pedir revancha' : 'Revancha';
   controlsHint.classList.add('hidden');
   lobbyScreen.classList.add('hidden');
   summaryModal.classList.remove('hidden');

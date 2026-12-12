@@ -25,5 +25,19 @@
       "database_name": "entrenagochy-db",
       "database_id": "07ac75d2-885b-4a6a-9764-515e55ba3c16"
     }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MATCH_ROOMS",
+        "class_name": "MatchRoomDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["MatchRoomDO"]
+    }
   ]
 }
