@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, RotateCcw } from 'lucide-react';
+import { ArrowRightLeft, Play, RotateCcw } from 'lucide-react';
 import { getEvolutionStage } from '../game/constants';
 import { PetState } from '../game/types';
 
@@ -8,6 +8,7 @@ interface TitleOverlayProps {
   savedPet: PetState;
   onStart: () => void;
   onNewGame: () => void;
+  onOpenMigration?: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -15,6 +16,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   savedPet,
   onStart,
   onNewGame,
+  onOpenMigration,
 }) => {
   const savedStage = getEvolutionStage(savedPet.level);
 
@@ -120,6 +122,17 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </button>
           )}
         </div>
+
+        {onOpenMigration && (
+          <button
+            type="button"
+            onClick={onOpenMigration}
+            className="tactile-btn inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#1F242D]/25 bg-[#FFFDF9]/95 px-3.5 py-1.5 text-xs font-bold text-[#573E8C] shadow-[0_2px_0_#1F242D] hover:bg-[#F5F0FF]"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            ¿Jugabas en Netlify? Importar mi partida
+          </button>
+        )}
 
         <p className="rounded-lg bg-[#103B5E]/80 px-3 py-1 text-center text-[11px] font-medium text-white/95 sm:text-xs">
           Pulsa Jugar para elegir minijuego

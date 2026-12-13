@@ -138,6 +138,14 @@ let waitingForRematch = false;
 let goalImpactTimer = 0;
 let postShakeTimer = 0;
 let ballTrail = [];
+let snapshotBuffer = [];
+const INTERP_DELAY_MS = 38;
+let optimisticTargets = new Map();
+
+function clearOnlineVisualBuffers() {
+  snapshotBuffer = [];
+  optimisticTargets.clear();
+}
 
 // DOM refs
 const mainMenu = document.getElementById('main-menu');
@@ -265,7 +273,11 @@ function initProfileUI() {
         if (p2pSession.isHost && p2pSession.host) {
           p2pSession.host.name = profile.name;
           p2pSession.host.ballSkin = profile.ballSkin;
-          if (!localEngine) syncLobbyFromHost();
+          if (p2pSession.serverHosted) {
+            sendPeerMessage({ type: 'hello', host: p2pSession.host });
+          } else if (!localEngine) {
+            syncLobbyFromHost();
+          }
         } else if (!p2pSession.isHost && p2pSession.guest) {
           p2pSession.guest.name = profile.name;
           p2pSession.guest.ballSkin = profile.ballSkin;
@@ -508,7 +520,7 @@ function sendPeerMessage(msg) {
 }
 
 function syncLobbyFromHost() {
-  if (!p2pSession || !p2pSession.isHost) return;
+  if (!p2pSession || !p2pSession.isHost || p2pSession.serverHosted) return;
   const lobbySnap = buildLobbyStateSnapshot(p2pSession);
   sendPeerMessage({ type: 'state', state: lobbySnap });
   onStateReceived(lobbySnap);
@@ -519,7 +531,7 @@ function syncLobbyFromHost() {
 }
 
 function startHostedOnlineMatch() {
-  if (!p2pSession || !p2pSession.isHost) return;
+  if (!p2pSession || !p2pSession.isHost || p2pSession.serverHosted) return;
 
   matchRecorded = false;
   waitingForRematch = false;
@@ -578,6 +590,62 @@ function abortJoinWithError(errorMsg) {
   showMenuError(errorMsg);
 }
 
+function expandCompactTick(tick) {
+  const basePlayers = gameState?.players || [];
+  const players = (tick.ps || []).map(([id, x, y, target]) => {
+    const existing = basePlayers.find((p) => p.id === id);
+    const team = existing ? existing.team : (id < 5 ? 'p1' : 'p2');
+    const role = existing ? existing.role : (id % 5 === 0 ? 'GK' : 'FP');
+    const jersey = existing ? existing.jersey : ([1, 3, 2, 8, 6][id % 5] ?? 1);
+    const color = existing ? existing.color : (team === 'p1' ? LOCAL_COLOR : RIVAL_COLOR);
+    return {
+      id,
+      x,
+      y,
+      team,
+      role,
+      jersey,
+      color,
+      target: target ? { x: target[0], y: target[1] } : null
+    };
+  });
+
+  const b = tick.b || [250, 450, 0, 0, 'p2', null, 0];
+  return {
+    serverHosted: true,
+    status: tick.s,
+    settings: gameState?.settings || { goalLimit: FIXED_GOAL_LIMIT, durationSec: FIXED_DURATION_SEC },
+    teamInfo: gameState?.teamInfo || buildLobbyStateSnapshot(p2pSession).teamInfo,
+    players,
+    ball: {
+      x: b[0],
+      y: b[1],
+      vx: b[2],
+      vy: b[3],
+      lastTeam: b[4],
+      lastKickerId: b[5],
+      isShot: Boolean(b[6])
+    },
+    score: { p1: tick.sc?.[0] ?? 0, p2: tick.sc?.[1] ?? 0 },
+    stats: tick.st || gameState?.stats || {
+      p1: { shots: 0, passes: 0, steals: 0, saves: 0 },
+      p2: { shots: 0, passes: 0, steals: 0, saves: 0 }
+    },
+    ballOwnerId: tick.bo,
+    timeRemaining: tick.t,
+    isOut: Boolean(tick.o),
+    isGoal: Boolean(tick.g),
+    turnToKick: tick.tk,
+    outX: tick.ox,
+    outY: tick.oy,
+    kickTimeRemaining: tick.kt,
+    statusMsg: tick.sm || '',
+    winner: tick.w ?? null,
+    eventSeq: tick.es,
+    lastEvent: tick.le || null
+  };
+}
+
 function handlePeerMessage(msg) {
   if (!msg || typeof msg !== 'object' || !p2pSession) return;
   if (msg.type === 'pong') return;
@@ -587,15 +655,51 @@ function handlePeerMessage(msg) {
     return;
   }
 
+  if (msg.serverHosted) {
+    p2pSession.serverHosted = true;
+    if (p2pSession.bc) {
+      try { p2pSession.bc.close(); } catch {}
+      p2pSession.bc = null;
+      p2pSession.bcConnected = false;
+    }
+  }
+
+  if (msg.type === 'tick') {
+    p2pSession.serverHosted = true;
+    p2pSession.connected = true;
+    if (p2pSession.connectFailTimer) {
+      clearTimeout(p2pSession.connectFailTimer);
+      p2pSession.connectFailTimer = null;
+    }
+    onStateReceived(expandCompactTick(msg));
+    return;
+  }
+
+  if (msg.type === 'rematch_sync' && msg.ready) {
+    p2pSession.ready = { ...msg.ready };
+    const oppKey = myTeam === 'p1' ? 'p2' : 'p1';
+    const oppName = gameState?.teamInfo?.[oppKey]?.name || (myTeam === 'p1' ? p2pSession.guest?.name : p2pSession.host?.name) || 'El rival';
+    if (!waitingForRematch && msg.ready[oppKey]) {
+      const notice = document.getElementById('rematch-notice');
+      notice.textContent = `${oppName} quiere jugar la revancha`;
+      notice.classList.remove('hidden');
+    } else if (waitingForRematch) {
+      const rematchSnap = buildLobbyStateSnapshot(p2pSession);
+      rematchSnap.status = 'ended';
+      onStateReceived(rematchSnap);
+    }
+    return;
+  }
+
   if (p2pSession.isHost) {
     if (msg.type === 'ws_welcome') {
       if (msg.guest) {
         p2pSession.guest = msg.guest;
         p2pSession.connected = true;
         p2pSession.ready.p2 = false;
-        syncLobbyFromHost();
+        if (!p2pSession.serverHosted) syncLobbyFromHost();
       }
-    } else if (msg.type === 'bc_join_req' && msg.guest) {
+    } else if (msg.type === 'bc_join_req' && msg.guest && !p2pSession.serverHosted) {
       p2pSession.guest = msg.guest;
       p2pSession.connected = true;
       p2pSession.bcConnected = true;
@@ -605,8 +709,21 @@ function handlePeerMessage(msg) {
     } else if (msg.type === 'hello' && msg.guest) {
       p2pSession.guest = msg.guest;
       p2pSession.connected = true;
-      syncLobbyFromHost();
-    } else if (msg.type === 'setReady' || msg.type === 'rematch_req') {
+      if (!p2pSession.serverHosted) syncLobbyFromHost();
+    } else if (msg.type === 'state' && msg.state && p2pSession.serverHosted) {
+      p2pSession.connected = Boolean(msg.state.playersConnected?.p2);
+      if (msg.state.teamInfo?.p2?.name && p2pSession.connected && !p2pSession.guest) {
+        p2pSession.guest = { name: msg.state.teamInfo.p2.name, formation: msg.state.teamInfo.p2.formation || '1-2-1', ballSkin: profile.ballSkin };
+      }
+      if (msg.state.playersReady) {
+        p2pSession.ready = { ...msg.state.playersReady };
+      }
+      if (msg.state.status === 'playing') {
+        p2pSession.ready = { p1: false, p2: false };
+        if (waitingForRematch) waitingForRematch = false;
+      }
+      onStateReceived(msg.state);
+    } else if ((msg.type === 'setReady' || msg.type === 'rematch_req') && !p2pSession.serverHosted) {
       p2pSession.ready.p2 = true;
       if (localEngine && gameState?.status === 'ended') {
         sendPeerMessage({ type: 'rematch_sync', ready: p2pSession.ready });
@@ -620,9 +737,9 @@ function handlePeerMessage(msg) {
       } else {
         syncLobbyFromHost();
       }
-    } else if (msg.type === 'action' && localEngine && msg.action) {
+    } else if (msg.type === 'action' && localEngine && msg.action && !p2pSession.serverHosted) {
       localEngine.handleAction(msg.action, 'p2');
-    } else if (msg.type === 'setFormation' && msg.formation) {
+    } else if (msg.type === 'setFormation' && msg.formation && !p2pSession.serverHosted) {
       if (p2pSession.guest) p2pSession.guest.formation = msg.formation;
       if (localEngine) {
         localEngine.setFormation(msg.formation, 'p2');
@@ -632,13 +749,18 @@ function handlePeerMessage(msg) {
         localEngine.stop();
         localEngine = null;
       }
+      clearOnlineVisualBuffers();
       p2pSession.connected = false;
       p2pSession.bcConnected = false;
       p2pSession.guest = null;
       p2pSession.ready = { p1: false, p2: false };
       waitingForRematch = false;
       inviteLinkBox.classList.remove('hidden');
-      syncLobbyFromHost();
+      if (p2pSession.serverHosted) {
+        onStateReceived(buildLobbyStateSnapshot(p2pSession));
+      } else {
+        syncLobbyFromHost();
+      }
     }
   } else {
     // Guest side
@@ -651,8 +773,10 @@ function handlePeerMessage(msg) {
       p2pSession.connected = true;
       const lobbySnap = buildLobbyStateSnapshot(p2pSession);
       onStateReceived(lobbySnap);
-      sendPeerMessage({ type: 'hello', guest: p2pSession.guest });
-    } else if (msg.type === 'bc_join_ack' && msg.host) {
+      if (!p2pSession.serverHosted) {
+        sendPeerMessage({ type: 'hello', guest: p2pSession.guest });
+      }
+    } else if (msg.type === 'bc_join_ack' && msg.host && !p2pSession.serverHosted) {
       if (p2pSession.connectFailTimer) {
         clearTimeout(p2pSession.connectFailTimer);
         p2pSession.connectFailTimer = null;
@@ -679,17 +803,6 @@ function handlePeerMessage(msg) {
         if (waitingForRematch) waitingForRematch = false;
       }
       onStateReceived(msg.state);
-    } else if (msg.type === 'rematch_sync' && msg.ready) {
-      p2pSession.ready = { ...msg.ready };
-      if (!waitingForRematch && msg.ready.p1) {
-        const notice = document.getElementById('rematch-notice');
-        notice.textContent = `${p2pSession.host?.name || 'El rival'} quiere jugar la revancha`;
-        notice.classList.remove('hidden');
-      } else if (waitingForRematch) {
-        const rematchSnap = buildLobbyStateSnapshot(p2pSession);
-        rematchSnap.status = 'ended';
-        onStateReceived(rematchSnap);
-      }
     } else if (msg.type === 'leave') {
       abortJoinWithError('El anfitrión salió de la sala.');
     }
@@ -793,6 +906,7 @@ async function createInviteRoom() {
   p2pSession = {
     code,
     isHost: true,
+    serverHosted: false,
     connected: false,
     bcConnected: false,
     ready: { p1: false, p2: false },
@@ -804,6 +918,7 @@ async function createInviteRoom() {
     connectFailTimer: null,
     pendingMsgs: []
   };
+  clearOnlineVisualBuffers();
 
   if (bc) {
     bc.onmessage = (ev) => handlePeerMessage(ev.data);
@@ -868,6 +983,7 @@ async function joinOnlineRoomByCode(rawCode) {
   p2pSession = {
     code,
     isHost: false,
+    serverHosted: false,
     connected: false,
     bcConnected: false,
     ready: { p1: false, p2: false },
@@ -879,6 +995,7 @@ async function joinOnlineRoomByCode(rawCode) {
     connectFailTimer: null,
     pendingMsgs: []
   };
+  clearOnlineVisualBuffers();
 
   if (bc) {
     bc.onmessage = (ev) => handlePeerMessage(ev.data);
@@ -891,16 +1008,20 @@ async function joinOnlineRoomByCode(rawCode) {
   btnExitMatch.classList.remove('hidden');
   onStateReceived(buildLobbyStateSnapshot(p2pSession));
 
-  // 1) Try immediate same-browser BroadcastChannel handshake (for local 2-tab dev preview)
-  if (bc) {
-    bc.postMessage({ type: 'bc_join_req', guest: guestInfo });
-  }
-
-  // 2) Connect real-time WebSocket to Cloudflare Durable Object room (works across any mobile/Wi-Fi network)
+  // 1) Connect real-time WebSocket to Cloudflare Durable Object room (authoritative server)
   attachRoomWebSocket(p2pSession, 'guest', guestInfo);
 
-  // Safety timeout if neither WS nor BroadcastChannel responds
+  // 2) Fallback BroadcastChannel handshake ONLY if WebSocket didn't connect (pure static dev preview without Worker)
   const sessRef = p2pSession;
+  if (bc) {
+    setTimeout(() => {
+      if (p2pSession === sessRef && !sessRef.connected && !sessRef.serverHosted && sessRef.bc) {
+        sessRef.bc.postMessage({ type: 'bc_join_req', guest: guestInfo });
+      }
+    }, 220);
+  }
+
+  // Safety timeout if neither WS nor BroadcastChannel responds
   sessRef.connectFailTimer = setTimeout(() => {
     if (p2pSession === sessRef && !sessRef.connected && !sessRef.bcConnected) {
       abortJoinWithError('No se encontró la sala o tardó demasiado en responder. Pide un nuevo enlace.');
@@ -936,6 +1057,18 @@ document.getElementById('btn-ready').addEventListener('click', () => {
       `Necesitas ${ONLINE_WAGER_EUR} € para empezar (tienes ${walletMoney} €)`;
     return;
   }
+  if (p2pSession.serverHosted) {
+    const teamKey = myTeam || (p2pSession.isHost ? 'p1' : 'p2');
+    p2pSession.ready[teamKey] = true;
+    sendPeerMessage({ type: 'setReady' });
+    if (gameState) {
+      onStateReceived({
+        ...gameState,
+        playersReady: { ...(gameState.playersReady || {}), [teamKey]: true }
+      });
+    }
+    return;
+  }
   if (p2pSession.isHost) {
     p2pSession.ready.p1 = true;
     syncLobbyFromHost();
@@ -969,6 +1102,7 @@ function exitToMenu() {
   matchRecorded = false;
   waitingForRematch = false;
   onlineWagerChargedForMatch = false;
+  clearOnlineVisualBuffers();
   drag.active = false;
   ballTrail = [];
 
@@ -1008,7 +1142,16 @@ document.getElementById('btn-rematch').addEventListener('click', () => {
     }
     waitingForRematch = true;
     inviteLinkBox.classList.add('hidden');
-    if (p2pSession.isHost) {
+    clearOnlineVisualBuffers();
+    if (p2pSession.serverHosted) {
+      const teamKey = myTeam || (p2pSession.isHost ? 'p1' : 'p2');
+      p2pSession.ready[teamKey] = true;
+      lobbyScreen.classList.remove('hidden');
+      sendPeerMessage({ type: 'rematch_req' });
+      const rematchSnap = buildLobbyStateSnapshot(p2pSession);
+      rematchSnap.status = 'ended';
+      onStateReceived(rematchSnap);
+    } else if (p2pSession.isHost) {
       p2pSession.ready.p1 = true;
       sendPeerMessage({ type: 'rematch_sync', ready: p2pSession.ready });
       if (p2pSession.ready.p2) {
@@ -1058,7 +1201,11 @@ document.getElementById('tactics-choice-group').querySelectorAll('.choice-chip')
     if (mode === 'ai' && localEngine) {
       localEngine.setFormation(form, 'p1');
     } else if (mode === 'online' && p2pSession) {
-      if (p2pSession.isHost && localEngine) {
+      if (p2pSession.serverHosted) {
+        if (myTeam === 'p1' && p2pSession.host) p2pSession.host.formation = form;
+        if (myTeam === 'p2' && p2pSession.guest) p2pSession.guest.formation = form;
+        sendPeerMessage({ type: 'setFormation', formation: form });
+      } else if (p2pSession.isHost && localEngine) {
         p2pSession.host.formation = form;
         localEngine.setFormation(form, 'p1');
       } else {
@@ -1096,8 +1243,127 @@ btnFullscreen.addEventListener('click', () => {
 });
 
 // State updates
+function pushInterpolationSnapshot(state) {
+  if (mode !== 'online' || state.status !== 'playing' || !state.players?.length) {
+    if (state.status !== 'playing') {
+      clearOnlineVisualBuffers();
+    }
+    return;
+  }
+  const nowPerf = performance.now();
+  const prev = snapshotBuffer[snapshotBuffer.length - 1];
+  // Clear optimistic target once server snapshot confirms a move or clears target
+  if (optimisticTargets.size > 0) {
+    for (const [pid, opt] of optimisticTargets.entries()) {
+      if (nowPerf > opt.expiresAt) {
+        optimisticTargets.delete(pid);
+        continue;
+      }
+      const p = state.players.find((pl) => pl.id === pid);
+      if (p && p.target && Math.hypot(p.target.x - opt.x, p.target.y - opt.y) < 12) {
+        optimisticTargets.delete(pid);
+      }
+    }
+  }
+  if (prev && state.eventSeq < prev.state.eventSeq) {
+    snapshotBuffer = [{ recvPerf: nowPerf, state }];
+    return;
+  }
+  snapshotBuffer.push({ recvPerf: nowPerf, state });
+  if (snapshotBuffer.length > 10) {
+    snapshotBuffer.shift();
+  }
+}
+
+function getInterpolatedRenderState(nowPerf) {
+  if (!gameState || mode !== 'online' || gameState.status !== 'playing' || snapshotBuffer.length < 2) {
+    return gameState;
+  }
+
+  const targetTime = nowPerf - INTERP_DELAY_MS;
+  while (snapshotBuffer.length > 2 && snapshotBuffer[1].recvPerf <= targetTime) {
+    snapshotBuffer.shift();
+  }
+
+  const s0 = snapshotBuffer[0];
+  const s1 = snapshotBuffer[1] || snapshotBuffer[0];
+  const latest = snapshotBuffer[snapshotBuffer.length - 1];
+
+  if (!s0 || !s1 || targetTime >= latest.recvPerf) {
+    const base = latest.state;
+    if (base.ballOwnerId !== null || base.isOut || base.isGoal) {
+      return base;
+    }
+    // Gentle short dead-reckoning for moving ball between ticks (capped at ~1.4 frames)
+    const dtFrames = Math.min(1.4, Math.max(0, (targetTime - latest.recvPerf) / 16.67));
+    if (dtFrames <= 0.05) return base;
+    return {
+      ...base,
+      ball: {
+        ...base.ball,
+        x: Math.max(26, Math.min(474, base.ball.x + (base.ball.vx || 0) * dtFrames)),
+        y: Math.max(38, Math.min(862, base.ball.y + (base.ball.vy || 0) * dtFrames)),
+      }
+    };
+  }
+
+  let pairA = s0;
+  let pairB = s1;
+  for (let i = 0; i < snapshotBuffer.length - 1; i++) {
+    if (snapshotBuffer[i].recvPerf <= targetTime && targetTime <= snapshotBuffer[i + 1].recvPerf) {
+      pairA = snapshotBuffer[i];
+      pairB = snapshotBuffer[i + 1];
+      break;
+    }
+  }
+
+  const span = Math.max(1, pairB.recvPerf - pairA.recvPerf);
+  const alpha = Math.max(0, Math.min(1, (targetTime - pairA.recvPerf) / span));
+  const stA = pairA.state;
+  const stB = pairB.state;
+
+  const players = stB.players.map((pb) => {
+    const pa = stA.players.find((pl) => pl.id === pb.id);
+    if (!pa) return pb;
+    const jumpDist = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    if (jumpDist > 75) return pb; // snap on kickoff/reset/out placement
+    return {
+      ...pb,
+      x: pa.x + (pb.x - pa.x) * alpha,
+      y: pa.y + (pb.y - pa.y) * alpha
+    };
+  });
+
+  let bx = stB.ball.x;
+  let by = stB.ball.y;
+  if (stB.ballOwnerId !== null && !stB.isOut) {
+    const owner = players.find((p) => p.id === stB.ballOwnerId);
+    if (owner) {
+      bx = owner.x;
+      by = owner.y;
+    }
+  } else {
+    const ballJump = Math.hypot(stB.ball.x - stA.ball.x, stB.ball.y - stA.ball.y);
+    if (ballJump <= 85) {
+      bx = stA.ball.x + (stB.ball.x - stA.ball.x) * alpha;
+      by = stA.ball.y + (stB.ball.y - stA.ball.y) * alpha;
+    }
+  }
+
+  return {
+    ...stB,
+    players,
+    ball: {
+      ...stB.ball,
+      x: bx,
+      y: by
+    }
+  };
+}
+
 function onStateReceived(state) {
   gameState = state;
+  pushInterpolationSnapshot(state);
 
   // Auto-select my player when my team gains possession
   if (state.ballOwnerId !== null && state.ballOwnerId !== lastOwnerId) {
@@ -1376,7 +1642,14 @@ function emitAction(action) {
   if (mode === 'ai' && localEngine) {
     localEngine.handleAction(action, 'p1');
   } else if (mode === 'online' && p2pSession) {
-    if (p2pSession.isHost && localEngine) {
+    if (action.type === 'move' && action.target && action.playerId !== undefined) {
+      optimisticTargets.set(action.playerId, {
+        x: Math.max(32, Math.min(468, action.target.x)),
+        y: Math.max(44, Math.min(856, action.target.y)),
+        expiresAt: performance.now() + 340
+      });
+    }
+    if (!p2pSession.serverHosted && p2pSession.isHost && localEngine) {
       localEngine.handleAction(action, 'p1');
     } else {
       sendPeerMessage({ type: 'action', action });
@@ -1483,14 +1756,19 @@ function render(now) {
 
   drawCourt(ctx);
 
-  if (gameState) {
+  const nowPerf = performance.now();
+  const renderState = getInterpolatedRenderState(nowPerf);
+
+  if (renderState) {
     const pulsePhase = now / 1000;
 
-    // Draw waypoints for my moving players
-    for (const p of gameState.players) {
-      if (p.team === myTeam && p.target) {
-        const tx = rx(p.target.x);
-        const ty = ry(p.target.y);
+    // Draw waypoints for my moving players (including immediate 0ms optimistic target)
+    for (const p of renderState.players) {
+      const opt = p.team === myTeam ? optimisticTargets.get(p.id) : null;
+      const effTarget = (opt && nowPerf <= opt.expiresAt) ? opt : p.target;
+      if (p.team === myTeam && effTarget) {
+        const tx = rx(effTarget.x);
+        const ty = ry(effTarget.y);
         ctx.save();
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
         ctx.setLineDash([4, 4]);
@@ -1510,18 +1788,18 @@ function render(now) {
 
     // Draw drag aim / move arrow
     if (drag.active && selectedPlayerId !== null) {
-      const sel = gameState.players.find(p => p.id === selectedPlayerId);
+      const sel = renderState.players.find(p => p.id === selectedPlayerId);
       if (sel) {
-        const isBallHolder = gameState.ballOwnerId === sel.id;
+        const isBallHolder = renderState.ballOwnerId === sel.id;
         const dx = drag.cur.x - drag.st.x;
         const dy = drag.cur.y - drag.st.y;
         const dist = Math.hypot(dx, dy);
 
         if (dist > 14) {
-          const sx = rx(isBallHolder ? gameState.ball.x : sel.x);
-          const sy = ry(isBallHolder ? gameState.ball.y : sel.y);
-          const ex = rx((isBallHolder ? gameState.ball.x : sel.x) + dx);
-          const ey = ry((isBallHolder ? gameState.ball.y : sel.y) + dy);
+          const sx = rx(isBallHolder ? renderState.ball.x : sel.x);
+          const sy = ry(isBallHolder ? renderState.ball.y : sel.y);
+          const ex = rx((isBallHolder ? renderState.ball.x : sel.x) + dx);
+          const ey = ry((isBallHolder ? renderState.ball.y : sel.y) + dy);
 
           if (isBallHolder) {
             const ratio = Math.min(1, Math.max(0, (dist - 20) / 130));
@@ -1549,18 +1827,18 @@ function render(now) {
     }
 
     // Draw players
-    for (const p of gameState.players) {
+    for (const p of renderState.players) {
       drawPlayerToken(ctx, p, rx(p.x), ry(p.y), {
-        isOwner: gameState.ballOwnerId === p.id,
+        isOwner: renderState.ballOwnerId === p.id,
         isSelected: selectedPlayerId === p.id,
         isMyTeam: p.team === myTeam,
         pulsePhase
       });
 
-      if (gameState.isOut && gameState.ballOwnerId === p.id) {
+      if (renderState.isOut && renderState.ballOwnerId === p.id) {
         const px = rx(p.x);
         const py = ry(p.y);
-        const secs = Math.max(1, Math.ceil(gameState.kickTimeRemaining));
+        const secs = Math.max(1, Math.ceil(renderState.kickTimeRemaining));
         ctx.save();
         ctx.fillStyle = secs <= 2 ? '#EF4444' : '#FDE047';
         ctx.strokeStyle = '#1F242D';
@@ -1574,10 +1852,10 @@ function render(now) {
     }
 
     // Ball motion trail
-    const bx = rx(gameState.ball.x);
-    const by = ry(gameState.ball.y);
-    const speed = Math.hypot(gameState.ball.vx || 0, gameState.ball.vy || 0);
-    if (gameState.ballOwnerId === null && speed > 4.5) {
+    const bx = rx(renderState.ball.x);
+    const by = ry(renderState.ball.y);
+    const speed = Math.hypot(renderState.ball.vx || 0, renderState.ball.vy || 0);
+    if (renderState.ballOwnerId === null && speed > 4.5) {
       ballTrail.push({ x: bx, y: by });
       if (ballTrail.length > 7) ballTrail.shift();
     } else if (ballTrail.length > 0) {
@@ -1594,8 +1872,8 @@ function render(now) {
     }
 
     // Draw futsal ball
-    const activeBallSkin = gameState.teamInfo?.[myTeam || 'p1']?.ballSkin || profile.ballSkin || 'ball_classic';
-    drawStyledFutsalBall(ctx, bx, by, BALL_RAD, activeBallSkin, gameState.isOut);
+    const activeBallSkin = renderState.teamInfo?.[myTeam || 'p1']?.ballSkin || profile.ballSkin || 'ball_classic';
+    drawStyledFutsalBall(ctx, bx, by, BALL_RAD, activeBallSkin, renderState.isOut);
 
     if (goalImpactTimer > 16) {
       const flashAlpha = ((goalImpactTimer - 16) / 10) * 0.35;

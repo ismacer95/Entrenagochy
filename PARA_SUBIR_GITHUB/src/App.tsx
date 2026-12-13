@@ -24,6 +24,7 @@ import {
 import { FutsalQuizModal } from './components/FutsalQuizModal';
 import { GameOverModal } from './components/GameOverModal';
 import { GymCanvas, JuggleHudState } from './components/GymCanvas';
+import { MigrationModal } from './components/MigrationModal';
 import {
   HeadJuggleSummaryData,
   HeadJuggleSummaryModal,
@@ -58,6 +59,10 @@ import {
   trackTelemetryEvent,
 } from './game/devTelemetry';
 import { COACH_PRANKS } from './game/futsalQuestions';
+import {
+  consumeMigrationFromWindowUrl,
+  MigrationPayloadV1,
+} from './game/migration';
 import {
   fetchMvpState,
   hasSeenMondayMvpNotice,
@@ -134,10 +139,61 @@ type ActiveModal =
   | 'alerts'
   | 'shop'
   | 'mvp'
+  | 'migration'
   | 'dev';
 
 export default function App() {
-  const initialSave = useMemo(() => loadSavedGame(), []);
+  const bootState = useMemo(() => {
+    const localSave = loadSavedGame();
+    const localUsername = loadSavedUsername();
+    const localHasProgress = Boolean(
+      localSave && hasMeaningfulProgress(localSave.pet)
+    );
+    const urlMigration = consumeMigrationFromWindowUrl();
+
+    if (urlMigration && urlMigration.ok && !localHasProgress) {
+      const imported = urlMigration.data;
+      const effectiveUser =
+        imported.username.length >= 2 ? imported.username : localUsername;
+      return {
+        initialSave: imported.save,
+        initialUsername: effectiveUser,
+        autoImported: imported as MigrationPayloadV1 | null,
+        pendingImport: null as MigrationPayloadV1 | null,
+        importError: null as string | null,
+      };
+    }
+
+    if (urlMigration && urlMigration.ok && localHasProgress) {
+      return {
+        initialSave: localSave,
+        initialUsername: localUsername,
+        autoImported: null as MigrationPayloadV1 | null,
+        pendingImport: urlMigration.data as MigrationPayloadV1 | null,
+        importError: null as string | null,
+      };
+    }
+
+    if (urlMigration && !urlMigration.ok) {
+      return {
+        initialSave: localSave,
+        initialUsername: localUsername,
+        autoImported: null as MigrationPayloadV1 | null,
+        pendingImport: null as MigrationPayloadV1 | null,
+        importError: urlMigration.error,
+      };
+    }
+
+    return {
+      initialSave: localSave,
+      initialUsername: localUsername,
+      autoImported: null as MigrationPayloadV1 | null,
+      pendingImport: null as MigrationPayloadV1 | null,
+      importError: null as string | null,
+    };
+  }, []);
+
+  const initialSave = bootState.initialSave;
 
   const [phase, setPhase] = useState<GamePhase>('TITLE_MENU');
   const [pet, setPet] = useState<PetState>(
@@ -148,10 +204,23 @@ export default function App() {
   );
   const [sprites, setSprites] = useState<SpriteSet | null>(null);
 
-  const [activeModal, setActiveModal] = useState<ActiveModal>('none');
-  const [username, setUsername] = useState<string>(() => loadSavedUsername());
-  const [identityModalOpen, setIdentityModalOpen] = useState<boolean>(
-    () => !loadSavedUsername()
+  const [activeModal, setActiveModal] = useState<ActiveModal>(() =>
+    bootState.pendingImport || bootState.importError ? 'migration' : 'none'
+  );
+  const [pendingMigrationImport, setPendingMigrationImport] =
+    useState<MigrationPayloadV1 | null>(bootState.pendingImport);
+  const [migrationInitError, setMigrationInitError] = useState<string | null>(
+    bootState.importError
+  );
+  const [username, setUsername] = useState<string>(
+    () => bootState.initialUsername
+  );
+  const [identityModalOpen, setIdentityModalOpen] = useState<boolean>(() =>
+    Boolean(
+      !bootState.initialUsername &&
+        !bootState.pendingImport &&
+        !bootState.importError
+    )
   );
   const [mvpState, setMvpState] = useState<MvpStateResult | null>(null);
   const [mvpLoading, setMvpLoading] = useState<boolean>(false);
@@ -223,7 +292,12 @@ export default function App() {
   const lastTelemetrySyncRef = useRef(0);
   const cloudSaveTimerRef = useRef<number | null>(null);
   const cloudSyncSeqRef = useRef(0);
-  const lastCloudSyncedUserRef = useRef<string>('');
+  const lastCloudSyncedUserRef = useRef<string>(
+    bootState.autoImported && bootState.initialUsername.length >= 2
+      ? bootState.initialUsername
+      : ''
+  );
+  const bootAutoImportHandledRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
   const petRef = useRef<PetState>(pet);
   petRef.current = pet;
@@ -465,6 +539,62 @@ export default function App() {
     },
     [username, simSpeed]
   );
+
+  const applyImportedMigration = useCallback(
+    (imported: MigrationPayloadV1) => {
+      const freshSave: SavedGameBundle = {
+        ...imported.save,
+        pet: {
+          ...imported.save.pet,
+          lastSavedAt: Date.now(),
+        },
+      };
+      applySavedBundle(freshSave, imported.quizDeck);
+
+      const candidateName =
+        imported.username.trim().length >= 2
+          ? imported.username.trim()
+          : usernameRef.current.trim();
+      const savedUser =
+        candidateName.length >= 2 ? saveUsername(candidateName) : '';
+
+      if (savedUser.length >= 2) {
+        lastCloudSyncedUserRef.current = savedUser;
+        usernameRef.current = savedUser;
+        setUsername(savedUser);
+        setIdentityModalOpen(false);
+        void pushCloudSave(savedUser, freshSave, {
+          deviceId: getOrCreateDeviceId(),
+          forceReset: true,
+        });
+        emitTelemetry(
+          'identify',
+          freshSave.pet,
+          { migratedFrom: 'netlify' },
+          savedUser
+        );
+      } else {
+        setIdentityModalOpen(true);
+      }
+
+      setPendingMigrationImport(null);
+      setMigrationInitError(null);
+      setActiveModal('none');
+      pushAlert(
+        'Partida migrada desde Netlify',
+        `Nivel ${freshSave.pet.level} · ${freshSave.pet.money} € recuperados en Cloudflare.`,
+        'info',
+        { sendBrowser: false, playSound: false }
+      );
+    },
+    [applySavedBundle, emitTelemetry, pushAlert]
+  );
+
+  useEffect(() => {
+    if (bootAutoImportHandledRef.current || !bootState.autoImported) return;
+    bootAutoImportHandledRef.current = true;
+    applyImportedMigration(bootState.autoImported);
+  }, [bootState.autoImported, applyImportedMigration]);
 
   // Track initial session entry & sync stats when leaving/hiding tab
   useEffect(() => {
@@ -1583,6 +1713,7 @@ export default function App() {
           activeModal === 'play' ||
           activeModal === 'shop' ||
           activeModal === 'mvp' ||
+          activeModal === 'migration' ||
           Boolean(juggleSummary) ||
           identityModalOpen
         }
@@ -1600,6 +1731,12 @@ export default function App() {
           savedPet={pet}
           onStart={handleStartContinue}
           onNewGame={handleResetGame}
+          onOpenMigration={() => {
+            soundEngine.playUiClick();
+            setPendingMigrationImport(null);
+            setMigrationInitError(null);
+            setActiveModal('migration');
+          }}
         />
       )}
 
@@ -2258,8 +2395,31 @@ export default function App() {
           }}
           onOpenEvolution={() => openModal('evolution')}
           onOpenAlerts={() => openModal('alerts')}
+          onOpenMigration={() => {
+            setPendingMigrationImport(null);
+            setMigrationInitError(null);
+            openModal('migration');
+          }}
           onOpenDevTools={() => openModal('dev')}
           onRestart={handleResetGame}
+        />
+      )}
+
+      {activeModal === 'migration' && (
+        <MigrationModal
+          username={username}
+          currentBundle={buildCurrentBundle()}
+          initialPendingImport={pendingMigrationImport}
+          initialError={migrationInitError}
+          onImportConfirm={applyImportedMigration}
+          onClose={() => {
+            setPendingMigrationImport(null);
+            setMigrationInitError(null);
+            setActiveModal('none');
+            if (!usernameRef.current.trim()) {
+              setIdentityModalOpen(true);
+            }
+          }}
         />
       )}
 
@@ -2290,6 +2450,13 @@ export default function App() {
           allowCancel={Boolean(username)}
           onSave={handleSaveUsername}
           onCancel={() => setIdentityModalOpen(false)}
+          onOpenMigration={() => {
+            soundEngine.playUiClick();
+            setIdentityModalOpen(false);
+            setPendingMigrationImport(null);
+            setMigrationInitError(null);
+            setActiveModal('migration');
+          }}
         />
       )}
 

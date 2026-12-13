@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Check, UserRound, X } from 'lucide-react';
+import { ArrowRightLeft, Check, UserRound, X } from 'lucide-react';
 
 interface UserIdentityModalProps {
   initialName: string;
   allowCancel: boolean;
   onSave: (name: string) => void;
   onCancel?: () => void;
+  onOpenMigration?: () => void;
 }
 
 export const UserIdentityModal: React.FC<UserIdentityModalProps> = ({
@@ -13,6 +14,7 @@ export const UserIdentityModal: React.FC<UserIdentityModalProps> = ({
   allowCancel,
   onSave,
   onCancel,
+  onOpenMigration,
 }) => {
   const [value, setValue] = useState(initialName);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +109,17 @@ export const UserIdentityModal: React.FC<UserIdentityModalProps> = ({
             <Check className="h-4 w-4" />
             {allowCancel ? 'Guardar nombre' : 'Entrar a la pista'}
           </button>
+
+          {!allowCancel && onOpenMigration && (
+            <button
+              type="button"
+              onClick={onOpenMigration}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#1F242D]/15 bg-[#F5F0FF] px-3 py-2 text-xs font-bold text-[#573E8C] hover:bg-[#EAE0FF]"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              ¿Ya jugabas en Netlify? Importar mi partida
+            </button>
+          )}
         </form>
       </div>
     </div>
