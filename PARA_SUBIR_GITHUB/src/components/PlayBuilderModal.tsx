@@ -60,6 +60,7 @@ export interface PlayCompletionSummary {
   variantLabel: string;
   stepsCount: number;
   hadMistakes: boolean;
+  mistakesCount: number;
 }
 
 export interface PlayCompletionRewardResult {
@@ -885,7 +886,8 @@ export const PlayBuilderModal: React.FC<PlayBuilderModalProps> = ({
       fromTransitionIdx: number,
       startingBoard: PlayStep,
       hadMistakesFlag: boolean,
-      existingReward: PlayCompletionRewardResult | null
+      existingReward: PlayCompletionRewardResult | null,
+      mistakesCountSnapshot = mistakes
     ) => {
       if (!compiledMap) return;
       const finalSeq = compiledMap[playIdToFinish];
@@ -911,6 +913,7 @@ export const PlayBuilderModal: React.FC<PlayBuilderModalProps> = ({
           variantLabel: getVariantShortLabel(playIdToFinish),
           stepsCount: finalSeq.totalInteractiveSteps,
           hadMistakes: hadMistakesFlag,
+          mistakesCount: mistakesCountSnapshot,
         };
         setCompletedReward({ summary, reward: existingReward });
         setFeedbackMsg({
@@ -991,7 +994,7 @@ export const PlayBuilderModal: React.FC<PlayBuilderModalProps> = ({
 
       playStepAt(0, startingBoard);
     },
-    [compiledMap, currentFamily.title, sideLabel]
+    [compiledMap, currentFamily.title, mistakes, sideLabel]
   );
 
   // Execute a validated move or drag result with smooth animation
@@ -1145,6 +1148,7 @@ export const PlayBuilderModal: React.FC<PlayBuilderModalProps> = ({
               variantLabel: getVariantShortLabel(result.primaryPlayId),
               stepsCount: finalSeq?.totalInteractiveSteps ?? totalSteps,
               hadMistakes: mistakes > 0,
+              mistakesCount: mistakes,
             };
             const reward = onPlayCompleted(summary);
             setCompletedReward({ summary, reward });

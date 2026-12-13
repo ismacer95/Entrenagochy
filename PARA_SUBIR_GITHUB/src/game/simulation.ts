@@ -106,14 +106,6 @@ export function tickPetSimulation(
   const bestStreakSec = Math.max(pet.bestStreakSec, careStreakSec);
   const aliveSec = pet.aliveSec + dtSec;
 
-  // Constant passive evolution XP when energized, entertained and calm
-  let passiveXpRate = 0;
-  if (nextHunger >= 70 && nextFun >= MIN_FUN_THRESHOLD && nextAnger < 30) {
-    passiveXpRate = 2.4;
-  } else if (nextHunger >= 45 && nextAnger < 50) {
-    passiveXpRate = nextFun >= MIN_FUN_THRESHOLD ? 1.15 : 0.6;
-  }
-
   const updatedBase: PetState = {
     ...pet,
     hunger: nextHunger,
@@ -134,10 +126,6 @@ export function tickPetSimulation(
       newStageTier: stage.tier,
       died: true,
     };
-  }
-
-  if (passiveXpRate > 0) {
-    return applyXpAndEvolution(updatedBase, passiveXpRate * scaledDt);
   }
 
   return {
@@ -224,18 +212,20 @@ export function applyQuizCorrect(
   return applyXpAndEvolution(updatedBase, question.rewardXp, totalReward);
 }
 
+export const MATCH_WAGER_EUR = 20;
+
 export function applyPlayCompletedReward(
   pet: PetState,
-  opts: { stepsCount: number; hadMistakes: boolean }
+  opts: { stepsCount: number; hadMistakes: boolean; mistakesCount?: number }
 ): StepOutcome & { funGain: number; xpEarned: number } {
-  const baseFunGain = opts.hadMistakes
-    ? 28
-    : Math.min(40, 32 + Math.floor(opts.stepsCount / 2));
+  const mistakes = opts.mistakesCount ?? (opts.hadMistakes ? 1 : 0);
+  const baseFunGain =
+    mistakes > 0 ? 28 : Math.min(40, 32 + Math.floor(opts.stepsCount / 2));
   const nextFun = Math.min(100, pet.fun + baseFunGain);
   const funGain = Math.max(0, Math.round(nextFun - pet.fun));
-  const bonusMoney = opts.hadMistakes ? 4 : 6;
-  const xpEarned = 16 + (opts.hadMistakes ? 0 : 6);
-  const nextAnger = Math.max(0, pet.anger - (opts.hadMistakes ? 14 : 22));
+  const bonusMoney = mistakes <= 0 ? 10 : mistakes === 1 ? 8 : 6;
+  const xpEarned = 16 + (mistakes <= 0 ? 6 : 0);
+  const nextAnger = Math.max(0, pet.anger - (mistakes > 0 ? 14 : 22));
 
   const updatedBase: PetState = {
     ...pet,
@@ -252,7 +242,12 @@ export function applyPlayCompletedReward(
 export function applyHeadJuggleReward(
   pet: PetState,
   headers: number
-): StepOutcome & { isNewRecord: boolean; xpEarned: number; fatigueCost: number } {
+): StepOutcome & {
+  isNewRecord: boolean;
+  xpEarned: number;
+  fatigueCost: number;
+  funGain: number;
+} {
   const isNewRecord = headers > pet.bestHeaders && headers > 0;
   // Balanced so money earned roughly offsets the food cost of the energy burned (~0.56 €/1% energía),
   // making the tactical Quiz necessary to earn real surplus money.
@@ -266,19 +261,85 @@ export function applyHeadJuggleReward(
   const nextHunger = Math.max(4, pet.hunger - rawFatigue);
   const actualFatigue = Math.max(0, Math.round(pet.hunger - nextHunger));
 
-  const funGain = headers > 0 ? Math.min(10, Math.max(2, Math.floor(headers / 2))) : 0;
+  const rawFunGain = headers > 0 ? Math.min(10, Math.max(2, Math.floor(headers / 2))) : 0;
+  const nextFun = Math.min(100, pet.fun + rawFunGain);
+  const actualFunGain = Math.max(0, Math.round(nextFun - pet.fun));
 
   const updatedBase: PetState = {
     ...pet,
     hunger: nextHunger,
-    fun: Math.min(100, pet.fun + funGain),
+    fun: nextFun,
     money: pet.money + totalMoney,
     anger: Math.max(0, pet.anger - Math.min(26, headers * 2)),
     bestHeaders: Math.max(pet.bestHeaders, headers),
   };
 
   const outcome = applyXpAndEvolution(updatedBase, xpEarned, totalMoney);
-  return { ...outcome, isNewRecord, xpEarned, fatigueCost: actualFatigue };
+  return {
+    ...outcome,
+    isNewRecord,
+    xpEarned,
+    fatigueCost: actualFatigue,
+    funGain: actualFunGain,
+  };
+}
+
+const MATCH_ONLINE_REWARD_BY_RESULT: Record<
+  'win' | 'draw' | 'loss',
+  { funGain: number; money: number; xp: number; angerDrop: number }
+> = {
+  win: { funGain: 30, money: 40, xp: 28, angerDrop: 24 },
+  draw: { funGain: 22, money: 20, xp: 18, angerDrop: 16 },
+  loss: { funGain: 15, money: 0, xp: 12, angerDrop: 10 },
+};
+
+const MATCH_AI_REWARD_BY_RESULT: Record<
+  'win' | 'draw' | 'loss',
+  { funGain: number; money: number; xp: number; angerDrop: number }
+> = {
+  win: { funGain: 26, money: 12, xp: 22, angerDrop: 20 },
+  draw: { funGain: 18, money: 7, xp: 15, angerDrop: 14 },
+  loss: { funGain: 12, money: 4, xp: 10, angerDrop: 8 },
+};
+
+export function applyFutsalMatchWagerStart(pet: PetState): {
+  ok: boolean;
+  pet: PetState;
+} {
+  if (pet.money < MATCH_WAGER_EUR) {
+    return { ok: false, pet };
+  }
+  return {
+    ok: true,
+    pet: {
+      ...pet,
+      money: pet.money - MATCH_WAGER_EUR,
+    },
+  };
+}
+
+export function applyFutsalMatchReward(
+  pet: PetState,
+  result: 'win' | 'draw' | 'loss',
+  isOnlineWager = false
+): StepOutcome & { funGain: number; xpEarned: number } {
+  const table = isOnlineWager
+    ? MATCH_ONLINE_REWARD_BY_RESULT
+    : MATCH_AI_REWARD_BY_RESULT;
+  const cfg = table[result] ?? table.draw;
+  const nextFun = Math.min(100, pet.fun + cfg.funGain);
+  const funGain = Math.max(0, Math.round(nextFun - pet.fun));
+
+  const updatedBase: PetState = {
+    ...pet,
+    fun: nextFun,
+    money: pet.money + cfg.money,
+    anger: Math.max(0, pet.anger - cfg.angerDrop),
+    playsCompleted: pet.playsCompleted + 1,
+  };
+
+  const outcome = applyXpAndEvolution(updatedBase, cfg.xp, cfg.money);
+  return { ...outcome, funGain, xpEarned: cfg.xp };
 }
 
 export function applyQuizWrong(pet: PetState): PetState {

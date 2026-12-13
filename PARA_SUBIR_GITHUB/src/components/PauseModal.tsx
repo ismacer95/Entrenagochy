@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
+  ArrowRightLeft,
   Bell,
   Gauge,
   Play,
@@ -21,6 +22,7 @@ interface PauseModalProps {
   onChangeSimSpeed: (speed: SimSpeed) => void;
   onOpenEvolution: () => void;
   onOpenAlerts: () => void;
+  onOpenMigration: () => void;
   onOpenDevTools: () => void;
   onRestart: () => void;
 }
@@ -36,6 +38,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onChangeSimSpeed,
   onOpenEvolution,
   onOpenAlerts,
+  onOpenMigration,
   onOpenDevTools,
   onRestart,
 }) => {
@@ -182,6 +185,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenMigration}
+            className="tactile-btn flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-[#1F242D]/20 bg-[#E9F7F0] px-3.5 py-2 text-left text-sm font-semibold text-[#14532D] hover:bg-[#D4F0E2]"
+          >
+            <span className="flex items-center gap-2">
+              <ArrowRightLeft className="h-4 w-4 text-[#1E9E63]" />
+              Pasar partida a Cloudflare
+            </span>
           </button>
 
           <button

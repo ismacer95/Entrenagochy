@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, RotateCcw } from 'lucide-react';
+import { ArrowRightLeft, Play, RotateCcw } from 'lucide-react';
 import { getEvolutionStage } from '../game/constants';
 import { PetState } from '../game/types';
 
@@ -8,6 +8,7 @@ interface TitleOverlayProps {
   savedPet: PetState;
   onStart: () => void;
   onNewGame: () => void;
+  onOpenMigration?: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
@@ -15,6 +16,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   savedPet,
   onStart,
   onNewGame,
+  onOpenMigration,
 }) => {
   const savedStage = getEvolutionStage(savedPet.level);
 
@@ -121,9 +123,20 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           )}
         </div>
 
+        {hasSavedProgress && onOpenMigration && (
+          <button
+            type="button"
+            onClick={onOpenMigration}
+            className="tactile-btn inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 border-[#1F242D] bg-[#1E9E63] px-3.5 py-1.5 text-xs font-bold text-white shadow-[0_2px_0_#1F242D] hover:bg-[#178854]"
+          >
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+            Pasar mi partida a la nueva web (Cloudflare)
+          </button>
+        )}
+
         <p className="rounded-lg bg-[#103B5E]/80 px-3 py-1 text-center text-[11px] font-medium text-white/95 sm:text-xs">
-          Toca el balón para dar toques
-          <span className="hidden sm:inline"> · J Quiz · 1–5 Comida</span>
+          Pulsa Jugar para elegir minijuego
+          <span className="hidden sm:inline"> · J Jugar · 1–5 Comida</span>
         </p>
       </div>
     </div>
