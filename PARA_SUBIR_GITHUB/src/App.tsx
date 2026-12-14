@@ -2268,7 +2268,7 @@ export default function App() {
           teamName={username || getCharacterById(pet.equippedCharacter).name}
           ballSkin={pet.equippedBall}
           money={pet.money}
-          extraPlayerNames={mvpState?.summary.voterNames ?? []}
+          extraPlayerNames={[]}
           initialRoomCode={activeMatchRoom}
           onOnlineMatchStarted={handleFutsalMatchStarted}
           onMatchFinished={handleFutsalMatchFinished}

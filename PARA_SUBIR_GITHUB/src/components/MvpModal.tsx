@@ -363,14 +363,15 @@ export const MvpModal: React.FC<MvpModalProps> = ({
                       })}
                     </div>
 
-                    {summary.voterNames.length > 0 && (
-                      <p className="mt-3 text-[11px] font-medium text-[#78350F]">
-                        Han votado ({summary.totalVoters}):{' '}
-                        <span className="font-bold">
-                          {summary.voterNames.join(', ')}
-                        </span>
-                      </p>
-                    )}
+                    <p className="mt-3 text-[11px] font-medium text-[#78350F]">
+                      Votación secreta ·{' '}
+                      <span className="font-bold">
+                        {summary.totalVoters}{' '}
+                        {summary.totalVoters === 1
+                          ? 'voto registrado'
+                          : 'votos registrados'}
+                      </span>
+                    </p>
                   </div>
 
                   {/* General Leaderboard */}

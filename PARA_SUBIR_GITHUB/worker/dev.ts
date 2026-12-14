@@ -444,7 +444,7 @@ export async function buildDevExportPayload(db: D1Database) {
   );
 
   const mvpWeeks = weekRecords.map((rec) => {
-    const summary = computeMvpSummary(rec);
+    const summary = computeMvpSummary(rec, true);
     const ballots = Object.values(rec.ballots)
       .slice()
       .sort((a, b) => b.submittedAt - a.submittedAt)

@@ -342,10 +342,7 @@ function computeLocalSummary(record: LocalWeekRecord): MvpWeekSummary {
     weekId: record.weekId,
     weekLabel: record.weekLabel,
     totalVoters: ballots.length,
-    voterNames: ballots
-      .slice()
-      .sort((a, b) => b.submittedAt - a.submittedAt)
-      .map((b) => b.voterName),
+    voterNames: [],
     leaderboard,
     winnerIds,
     winnerPoints: top ? top.points : 0,

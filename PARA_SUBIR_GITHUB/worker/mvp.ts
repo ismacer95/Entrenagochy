@@ -261,7 +261,10 @@ export async function loadAllMvpWeeks(db: D1Database): Promise<MvpWeekRecord[]> 
   );
 }
 
-export function computeMvpSummary(record: MvpWeekRecord): MvpWeekSummary {
+export function computeMvpSummary(
+  record: MvpWeekRecord,
+  includeVoterNames = false
+): MvpWeekSummary {
   const ballots = Object.values(record.ballots || {});
   const byPlayer = new Map<string, MvpStandingRow>();
 
@@ -333,10 +336,12 @@ export function computeMvpSummary(record: MvpWeekRecord): MvpWeekSummary {
     };
   });
 
-  const voterNames = ballots
-    .slice()
-    .sort((a, b) => b.submittedAt - a.submittedAt)
-    .map((b) => b.voterName);
+  const voterNames = includeVoterNames
+    ? ballots
+        .slice()
+        .sort((a, b) => b.submittedAt - a.submittedAt)
+        .map((b) => b.voterName)
+    : [];
 
   return {
     weekId: record.weekId,
